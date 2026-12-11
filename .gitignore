@@ -2,3 +2,8 @@ work/
 node_modules/
 .DS_Store
 __pycache__/
+
+# atlas: the model and atlas/index.html are checked in; these are local build outputs
+.atlas/atlas.html
+.atlas/index.json
+atlas/index.json
