@@ -1,7 +1,7 @@
 // Modified by the Internet Archive, 2026-12. See README.md.
 import assert from 'node:assert/strict';
 import { test, vi } from 'vitest';
-import { ArchiveSource, type ArchiveFile } from '../src/archive.ts';
+import { ArchiveSource, HttpError, UrlSource, type ArchiveFile } from '../src/archive.ts';
 
 const file = (name: string, source = 'original') => ({ name, source });
 
@@ -78,4 +78,99 @@ test("a VOB's nav file is found in any item, in the disc's own directory", async
   assert.deepEqual(fetched, ['https://archive.org/cors/extra/Disc%202/VTS_01_0.nav.bin']);
   assert.equal(await s.openNav('VTS_02_1'), null);
   assert.equal(fetched.length, 1);
+});
+
+const names = ['Disc #1?.iso', '100% sure.iso', 'Ünïcode 映画.iso', 'sub dir/deeper/my disc.iso'];
+
+test.each(names)('URLs for %s', name => {
+  const s = ArchiveSource.fromFiles({ identifier: 'item', files: [{ name }] });
+  const encoded = name.split('/').map(encodeURIComponent).join('/');
+  assert.equal(s.fileUrl(name), `https://archive.org/download/item/${encoded}`);
+  const url = new URL(s.discUrl('VIDEO_TS.IFO'));
+  assert.equal(url.search + url.hash, '');
+  assert.equal(decodeURIComponent(url.pathname), `/download/item/${name}/VIDEO_TS/VIDEO_TS.IFO`);
+});
+
+test('fromFiles takes the item, its title, another item and another base URL', async () => {
+  const s = ArchiveSource.fromFiles({
+    identifier: 'item',
+    title: 'A title',
+    files: [{ name: 'a.iso' }, { name: 'b.iso', source: 'original' }],
+    imageName: 'b.iso',
+    extraItems: [{ identifier: 'more', files: [{ name: 'b/VTS_01_1.mp4', length: '1:05' }] }],
+    baseUrl: 'https://mirror.example/ia/',
+  });
+  assert.equal(s.title, 'A title');
+  assert.equal(s.link, 'https://mirror.example/ia/details/item');
+  assert.deepEqual(await s.mp4('VTS_01_1'), {
+    url: 'https://mirror.example/ia/download/more/b/VTS_01_1.mp4',
+    duration: 65,
+    derivative: false,
+  });
+  assert.throws(() => ArchiveSource.fromFiles({ identifier: 'item', files: [] }), /no DVD disc image/);
+});
+
+test('every request goes to the given fetch, called bare', async () => {
+  const urls: string[] = [];
+  const global = vi.spyOn(globalThis, 'fetch');
+  async function fetch(this: unknown, url: string) {
+    assert.equal(this, undefined);
+    urls.push(url);
+    if (url.includes('/metadata/'))
+      return Response.json({
+        files: [
+          { name: 'a.iso', source: 'original' },
+          { name: 'VTS_01_1.mp4' },
+          { name: 'VTS_01_0.nav.bin' },
+          { name: 'extras.json' },
+        ],
+        metadata: { title: 'T' },
+      });
+    return Response.json({});
+  }
+  const s = await ArchiveSource.open('item', null, null, { fetch, baseUrl: 'https://m.example' });
+  await s.readFile('VIDEO_TS.IFO');
+  await s.openStream('VIDEO_TS.VOB');
+  await s.openNav('VTS_01_0');
+  await s.extras('VTS_01_1');
+  assert.deepEqual(urls, [
+    'https://m.example/metadata/item',
+    'https://m.example/download/item/a.iso/VIDEO_TS%2FVIDEO_TS.IFO',
+    'https://m.example/download/item/a.iso/VIDEO_TS%2FVIDEO_TS.VOB',
+    'https://m.example/cors/item/VTS_01_0.nav.bin',
+    'https://m.example/cors/item/extras.json',
+  ]);
+  const local = new UrlSource('ts', 'mp4', { fetch });
+  await local.mp4('VTS_01_1');
+  await local.extras('VTS_01_1');
+  assert.deepEqual(urls.slice(5), ['mp4/VTS_01_1.mp4', 'mp4/extras.json']);
+  assert.equal(global.mock.calls.length, 0);
+});
+
+test('an HTTP failure is an HttpError with the status and URL', async () => {
+  const fetch = async () => new Response('', { status: 404, statusText: 'Not Found' });
+  await assert.rejects(ArchiveSource.open('item', null, null, { fetch }), err => {
+    assert.ok(err instanceof HttpError);
+    assert.equal(err.status, 404);
+    assert.equal(err.url, 'https://archive.org/metadata/item');
+    assert.equal(err.message, '404 Not Found for https://archive.org/metadata/item');
+    return true;
+  });
+});
+
+test('an aborted extras request is asked again next time', async () => {
+  let calls = 0;
+  const fetch = async (_url: string, init?: RequestInit) => {
+    calls++;
+    init?.signal?.throwIfAborted();
+    return Response.json({ VTS_01_1: { main: '80' } });
+  };
+  const s = ArchiveSource.fromFiles({
+    identifier: 'item',
+    files: [{ name: 'a.iso' }, { name: 'VTS_01_1.mp4' }, { name: 'extras.json' }],
+    fetch,
+  });
+  await assert.rejects(s.extras('VTS_01_1', AbortSignal.abort()), { name: 'AbortError' });
+  assert.equal((await s.extras('VTS_01_1'))!.main, '80');
+  assert.equal(calls, 2);
 });
