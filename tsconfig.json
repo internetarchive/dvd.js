@@ -15,7 +15,11 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": true,
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@internetarchive/dvd.js": ["./src/index.ts"],
+      "@internetarchive/dvd.js/dvd.css": ["./dvd.css"]
+    }
   },
-  "include": ["src", "test", "vite.config.ts", "vite.config.demo.ts", "vitest.config.ts"]
+  "include": ["src", "demo", "test", "vite.config.ts", "vite.config.demo.ts", "vitest.config.ts"]
 }

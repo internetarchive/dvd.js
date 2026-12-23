@@ -1,0 +1,86 @@
+/* Modified by the Internet Archive, 2026-12. See README.md. */
+body {
+  margin: 0;
+  background: #111;
+  color: #ddd;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+
+main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 20px;
+}
+
+h1 small {
+  font-size: 14px;
+  font-weight: normal;
+}
+
+h2 {
+  margin: 24px 0 8px;
+  font-size: 16px;
+}
+
+a {
+  color: #ffd500;
+}
+
+#status {
+  padding: 8px 12px;
+  border: 1px solid #a44;
+  border-radius: 4px;
+}
+
+form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+form input {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid #444;
+  border-radius: 4px;
+  background: #000;
+  color: inherit;
+  font: inherit;
+}
+
+form button {
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 4px;
+  background: #ffd500;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#log {
+  max-height: 12em;
+  overflow-y: auto;
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+  background: #000;
+  font: 12px/1.6 ui-monospace, monospace;
+}
+
+#log time {
+  color: #888;
+}
+
+.help {
+  color: #999;
+  font-size: 13px;
+}

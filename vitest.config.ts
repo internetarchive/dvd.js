@@ -1,8 +1,11 @@
 import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
+import { alias } from './vite.config.demo.ts';
 
 export default defineConfig({
-  // The dev server's dependency scan would otherwise start at the demo page.
+  // The demo imports the package by name; this is where its source is.
+  resolve: { alias },
+  // The dev server's dependency scan would otherwise start at the repository's HTML pages.
   optimizeDeps: { entries: [] },
   test: {
     restoreMocks: true,
