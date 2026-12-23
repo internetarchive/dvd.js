@@ -22,12 +22,24 @@ between them or turn subtitles off. See
 [Audio tracks and subtitles](#audio-tracks-and-subtitles) and
 [Camera angles](#camera-angles).
 
-    index.html?item=<archive.org identifier>[&iso=<image file name>][&mp4item=<identifier>]
+    ?item=<archive.org identifier>[&iso=<image file name>][&mp4item=<identifier>]
 
 No runtime dependencies. The source in `src/` is TypeScript, so browsers can't
-load it directly: the demo page (`index.html`) goes through Vite, and
-`pnpm build:demo` writes a static copy of it to `dist-demo/` that can be served
-from anywhere (for example GitHub Pages).
+load it directly: [the demo](#demo) goes through Vite.
+
+## Demo
+
+`demo/` is a host page written against the package's public API, the way a site
+embedding the player would be: it fetches `/metadata` itself and passes the file
+lists to `ArchiveSource.fromFiles`, logs the player's events under the video,
+and calls `destroy()` when another disc is picked. Its query parameters are the
+ones above, `?videots=&mp4=` for local files, and `&debug` to log what the
+player does to the console.
+
+`pnpm dev` serves it. `pnpm ghpages:build` writes a static copy to `ghpages/`,
+with the atlas at `atlas/`, which works from any directory. CI publishes `main`'s
+to GitHub Pages and each pull request's under `pr/`. The demo is not part of the
+npm package.
 
 ## Using it as a package
 
@@ -263,17 +275,16 @@ Needs Node 24 or later, pnpm and Python 3.
     pnpm install
     pnpm exec playwright install chromium   # for the player's tests
     pnpm dev                        # the demo, reloading as you edit
-    pnpm serve                      # builds the demo: http://localhost:8000/
+    pnpm serve                      # builds it and serves it: http://localhost:8000/
     pnpm test                       # Vitest and the Python tests
     pnpm lint
     pnpm typecheck
     pnpm build                      # ES modules and .d.ts files in dist/
-    pnpm build:demo                 # the demo page in dist-demo/
+    pnpm ghpages:build              # the demo site in ghpages/
 
 `tools/serve.mjs` is a small static server that answers Range requests
 (`python -m http.server` doesn't, and video can't seek without them). `pnpm
-serve` uses it on the built demo in `dist-demo/`. To play local files (see
-below), use `pnpm dev`, which serves the repository itself.
+serve` uses it on the built demo in `ghpages/`.
 
 To make the mp4s for a disc (needs Node 24, ffmpeg, and 7z or bsdtar for
 images):
@@ -288,9 +299,10 @@ small made-up disc.
 
     python3 tools/make_derivatives.py <disc image | VIDEO_TS dir> <out dir>
 
-To play a disc from local files instead of archive.org:
+To play a disc from local files instead of archive.org, put them in `work/`,
+which `pnpm dev` serves at its root, and open
 
-    index.html?videots=<url of a VIDEO_TS dir>&mp4=<url of the mp4 dir>
+    http://localhost:5173/?videots=/<VIDEO_TS dir in work/>&mp4=/<mp4 dir in work/>
 
 ## Layout
 
@@ -304,6 +316,7 @@ To play a disc from local files instead of archive.org:
 | `src/archive-types.ts` | The types of `src/archive.ts`, `DiscSource` among them |
 | `src/errors.ts` | `HttpError` |
 | `src/player.ts` | The player UI |
+| `demo/` | The demo page |
 | `tools/make-derivatives.mjs` | Makes the per-VOB mp4s with ffmpeg, and the audio, subtitle and button files |
 | `tools/make_derivatives.py` | The same, in Python |
 
@@ -362,7 +375,8 @@ To pull in upstream changes:
 Upstream's `src/*.js` and `test/*.js` files are `.ts` here. Git's rename
 detection usually carries upstream's edits over to the renamed files. Where a
 file has changed too much for that, the merge reports a modify/delete conflict,
-and the edit has to be ported by hand.
+and the edit has to be ported by hand. Upstream's `index.html` is split into
+`demo/index.html`, `demo/demo.css` and `demo/main.ts`.
 
 ## License
 

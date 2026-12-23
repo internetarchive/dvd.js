@@ -2,7 +2,6 @@ atlas/
 .atlas/
 coverage/
 dist/
-dist-demo/
 pnpm-lock.yaml
 
 # Hand-formatted files that Prettier leaves alone
