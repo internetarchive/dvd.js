@@ -7,6 +7,8 @@ const src = resolve(import.meta.dirname, 'src');
 // Library build: one output module per source module. `tsc` adds the .d.ts
 // files (see tsconfig.build.json).
 export default defineConfig({
+  // The dev server's dependency scan starts from the demo page alone.
+  optimizeDeps: { entries: ['index.html'] },
   build: {
     target: 'es2022',
     outDir: 'dist',

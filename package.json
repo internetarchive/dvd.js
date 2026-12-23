@@ -41,12 +41,14 @@
     "./dvd.css"
   ],
   "scripts": {
+    "dev": "vite",
     "build": "vite build && tsc -p tsconfig.build.json",
+    "build:demo": "vite build --config vite.config.demo.ts",
     "lint": "eslint . && prettier \"**/*.ts\" --check",
     "format": "eslint . --fix && prettier \"**/*.ts\" --write",
     "typecheck": "tsc --noEmit",
     "test": "vitest run && python3 -m unittest discover -s test",
-    "serve": "node tools/serve.mjs",
+    "serve": "pnpm run build:demo && node tools/serve.mjs dist-demo",
     "prepack": "pnpm run build"
   },
   "devDependencies": {
