@@ -4,6 +4,29 @@
 
 export const SECTOR = 2048;
 
+// Limits on what an IFO may declare, at or above what a disc holds, so that a
+// damaged or hostile file can't make the parsers do unbounded work.
+const MAX_TITLE_SETS = 99;
+const MAX_PGC_COMMANDS = 128; // pre, post and cell commands together
+const MAX_LANGUAGE_UNITS = 100;
+const MAX_PGCS = 10000; // in one IFO, title and menu PGCs together
+const MAX_TITLES = 99; // on a disc, so in any title set too
+const MAX_PARTS = 999; // chapters of one title
+const MAX_CELL_ADDRESSES = 100000;
+const MAX_PGC_ENTRIES = 500000; // cells and commands of all a disc's PGCs
+
+// What the PGCs of a disc may still hold. Share one between the parsers of a
+// disc's IFOs to limit them together.
+export interface IfoBudget {
+  pgcEntries: number;
+}
+
+export const ifoBudget = (): IfoBudget => ({ pgcEntries: MAX_PGC_ENTRIES });
+
+function spend(budget: IfoBudget, entries: number) {
+  if ((budget.pgcEntries -= entries) < 0) throw new Error('Bad IFO: the PGCs hold too many cells and commands');
+}
+
 export type AudioFormat = 'ac3' | 'unknown' | 'mpeg1' | 'mpeg2ext' | 'lpcm' | 'dts' | 'sdds';
 
 export interface VideoAttr {
@@ -216,6 +239,15 @@ function parseSubpAttr(dv: DataView, off: number): SubpAttr {
   return { lang, codeExtension: dv.getUint8(off + 5) };
 }
 
+// Throws unless the `length` bytes at `off` are all inside the file.
+function within(dv: DataView, off: number, length: number, what: string) {
+  if (off + length > dv.byteLength) throw new Error(`Bad IFO: ${what} goes past the end of the file`);
+}
+
+function atMost(n: number, max: number, what: string) {
+  if (n > max) throw new Error(`Bad IFO: ${n} ${what} (the limit is ${max})`);
+}
+
 function parseCommands(dv: DataView, off: number, count: number) {
   const cmds: Uint8Array[] = [];
   for (let i = 0; i < count; i++) {
@@ -224,9 +256,10 @@ function parseCommands(dv: DataView, off: number, count: number) {
   return cmds;
 }
 
-export function parsePGC(dv: DataView, off: number): PGC {
+export function parsePGC(dv: DataView, off: number, budget = ifoBudget()): PGC {
   const nrPrograms = dv.getUint8(off + 2);
   const nrCells = dv.getUint8(off + 3);
+  spend(budget, nrCells);
   const pgc: PGC = {
     nrPrograms,
     nrCells,
@@ -266,6 +299,9 @@ export function parsePGC(dv: DataView, off: number): PGC {
     const nPre = dv.getUint16(c);
     const nPost = dv.getUint16(c + 2);
     const nCell = dv.getUint16(c + 4);
+    atMost(nPre + nPost + nCell, MAX_PGC_COMMANDS, 'commands in a PGC');
+    within(dv, c + 8, (nPre + nPost + nCell) * 8, 'a command table');
+    spend(budget, nPre + nPost + nCell);
     pgc.pre = parseCommands(dv, c + 8, nPre);
     pgc.post = parseCommands(dv, c + 8 + nPre * 8, nPost);
     pgc.cellCmds = parseCommands(dv, c + 8 + (nPre + nPost) * 8, nCell);
@@ -306,8 +342,24 @@ export function parsePGC(dv: DataView, off: number): PGC {
   return pgc;
 }
 
-function parsePGCIT(dv: DataView, off: number) {
+// What has been parsed from one IFO.
+interface PgcState {
+  pgcs: number;
+  parsed: Map<number, PGC>; // by offset: pointers may share a PGC
+  budget: IfoBudget;
+}
+
+const pgcState = (budget: IfoBudget): PgcState => ({ pgcs: 0, parsed: new Map(), budget });
+
+function sharedPGC(dv: DataView, off: number, state: PgcState) {
+  let pgc = state.parsed.get(off);
+  if (!pgc) state.parsed.set(off, (pgc = parsePGC(dv, off, state.budget)));
+  return pgc;
+}
+
+function parsePGCIT(dv: DataView, off: number, state: PgcState) {
   const n = dv.getUint16(off);
+  atMost((state.pgcs += n), MAX_PGCS, 'PGCs');
   const srps: PGCSearchPointer[] = [];
   for (let i = 0; i < n; i++) {
     const e = off + 8 + i * 8;
@@ -318,21 +370,22 @@ function parsePGCIT(dv: DataView, off: number) {
       blockMode: (b1 >> 6) & 3,
       blockType: (b1 >> 4) & 3,
       ptlIdMask: dv.getUint16(e + 2),
-      pgc: parsePGC(dv, off + dv.getUint32(e + 4)),
+      pgc: sharedPGC(dv, off + dv.getUint32(e + 4), state),
     });
   }
   return srps;
 }
 
-function parsePGCIUT(dv: DataView, off: number) {
+function parsePGCIUT(dv: DataView, off: number, state: PgcState) {
   const n = dv.getUint16(off);
+  atMost(n, MAX_LANGUAGE_UNITS, 'language units');
   const lus: LanguageUnit[] = [];
   for (let i = 0; i < n; i++) {
     const e = off + 8 + i * 8;
     lus.push({
       lang: String.fromCharCode(dv.getUint8(e), dv.getUint8(e + 1)),
       exists: dv.getUint8(e + 3),
-      pgcit: parsePGCIT(dv, off + dv.getUint32(e + 4)),
+      pgcit: parsePGCIT(dv, off + dv.getUint32(e + 4), state),
     });
   }
   return lus;
@@ -341,6 +394,8 @@ function parsePGCIUT(dv: DataView, off: number) {
 function parseCADT(dv: DataView, off: number) {
   const lastByte = dv.getUint32(off + 4);
   const n = Math.floor((lastByte + 1 - 8) / 12);
+  atMost(n, MAX_CELL_ADDRESSES, 'cell addresses');
+  within(dv, off, lastByte + 1, 'the cell address table');
   const cells: CellAddress[] = [];
   for (let i = 0; i < n; i++) {
     const e = off + 8 + i * 12;
@@ -356,7 +411,8 @@ function parseCADT(dv: DataView, off: number) {
 
 function parseVobuAdmap(dv: DataView, off: number) {
   const lastByte = dv.getUint32(off);
-  const n = Math.floor((lastByte + 1 - 4) / 4);
+  within(dv, off, lastByte + 1, 'the VOBU address map');
+  const n = Math.max(0, Math.floor((lastByte + 1 - 4) / 4));
   const sectors = new Uint32Array(n);
   for (let i = 0; i < n; i++) sectors[i] = dv.getUint32(off + 4 + i * 4);
   return sectors;
@@ -364,6 +420,7 @@ function parseVobuAdmap(dv: DataView, off: number) {
 
 function parseTTSRPT(dv: DataView, off: number) {
   const n = dv.getUint16(off);
+  atMost(n, MAX_TITLES, 'titles');
   const titles: Title[] = [];
   for (let i = 0; i < n; i++) {
     const e = off + 8 + i * 12;
@@ -382,12 +439,18 @@ function parseTTSRPT(dv: DataView, off: number) {
 
 function parsePTTSRPT(dv: DataView, off: number) {
   const n = dv.getUint16(off);
+  atMost(n, MAX_TITLES, 'titles in a title set');
   const lastByte = dv.getUint32(off + 4);
   const offsets: number[] = [];
-  for (let i = 0; i < n; i++) offsets.push(dv.getUint32(off + 8 + i * 4));
+  for (let i = 0; i < n; i++) {
+    offsets.push(dv.getUint32(off + 8 + i * 4));
+    // Titles' parts can't overlap, so the table is read once.
+    if (i && offsets[i] < offsets[i - 1]) throw new Error('Bad IFO: chapter table offsets are out of order');
+  }
   const titles: PartOfTitle[][] = [];
   for (let i = 0; i < n; i++) {
     const end = i + 1 < n ? offsets[i + 1] : lastByte + 1;
+    atMost(Math.floor((end - offsets[i]) / 4), MAX_PARTS, 'chapters in a title');
     const ptts: PartOfTitle[] = [];
     for (let p = offsets[i]; p + 4 <= end; p += 4) {
       ptts.push({
@@ -420,31 +483,35 @@ function tableReader(dv: DataView) {
   };
 }
 
-export function parseVMG(u8: Uint8Array): VMG {
+export function parseVMG(u8: Uint8Array, budget = ifoBudget()): VMG {
   if (ascii(u8, 0, 12) !== 'DVDVIDEO-VMG') throw new Error('Not a VIDEO_TS.IFO (bad magic)');
   const dv = view(u8);
   const table = tableReader(dv);
   const fpOff = dv.getUint32(0x84);
+  const nrTitleSets = dv.getUint16(0x3e);
+  atMost(nrTitleSets, MAX_TITLE_SETS, 'title sets');
+  const state = pgcState(budget);
   return {
     type: 'VMG',
-    nrTitleSets: dv.getUint16(0x3e),
+    nrTitleSets,
     providerId: ascii(u8, 0x40, 32).replace(/\0+$/, ''),
     menuVobSector: dv.getUint32(0xc0),
-    firstPlayPgc: fpOff ? parsePGC(dv, fpOff) : null,
+    firstPlayPgc: fpOff ? parsePGC(dv, fpOff, budget) : null,
     titles: table(0xc4, parseTTSRPT, []),
-    menuUnits: table(0xc8, parsePGCIUT, []),
+    menuUnits: table(0xc8, (d, off) => parsePGCIUT(d, off, state), []),
     menuCells: table(0xd8, parseCADT, []),
     menuVobus: table(0xdc, parseVobuAdmap, new Uint32Array(0)),
     menuAttrs: parseMenuAttrs(dv, 0x100),
   };
 }
 
-export function parseVTS(u8: Uint8Array): VTS {
+export function parseVTS(u8: Uint8Array, budget = ifoBudget()): VTS {
   if (ascii(u8, 0, 12) !== 'DVDVIDEO-VTS') throw new Error('Not a VTS_xx_0.IFO (bad magic)');
   const dv = view(u8);
   const table = tableReader(dv);
   const nAudio = dv.getUint8(0x203);
   const nSubp = dv.getUint8(0x255);
+  const state = pgcState(budget);
   const audio: AudioAttr[] = [];
   const subp: SubpAttr[] = [];
   for (let i = 0; i < Math.min(nAudio, 8); i++) audio.push(parseAudioAttr(dv, 0x204 + i * 8));
@@ -454,8 +521,8 @@ export function parseVTS(u8: Uint8Array): VTS {
     menuVobSector: dv.getUint32(0xc0),
     titleVobSector: dv.getUint32(0xc4),
     ptts: table(0xc8, parsePTTSRPT, []),
-    pgcit: table(0xcc, parsePGCIT, []),
-    menuUnits: table(0xd0, parsePGCIUT, []),
+    pgcit: table(0xcc, (d, off) => parsePGCIT(d, off, state), []),
+    menuUnits: table(0xd0, (d, off) => parsePGCIUT(d, off, state), []),
     menuCells: table(0xd8, parseCADT, []),
     menuVobus: table(0xdc, parseVobuAdmap, new Uint32Array(0)),
     titleCells: table(0xe0, parseCADT, []),

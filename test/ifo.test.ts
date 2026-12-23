@@ -1,8 +1,8 @@
 // Modified by the Internet Archive, 2026-12. See README.md.
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { audioStreamId, parseDvdTime, parseVMG, parseVTS } from '../src/ifo.ts';
-import { buildPGC, buildVMG, buildVTS } from './helpers.ts';
+import { audioStreamId, ifoBudget, parseDvdTime, parseVMG, parseVTS } from '../src/ifo.ts';
+import { buildCADT, buildPGC, buildVMG, buildVTS } from './helpers.ts';
 
 test('parseDvdTime reads BCD times at the disc frame rate', () => {
   assert.equal(parseDvdTime(0x00000000), 0);
@@ -78,4 +78,80 @@ test('audioStreamId adds the stream number to the base for the format', () => {
   assert.equal(audioStreamId({ format: 'lpcm' }, 0x8100), 0xa1);
   assert.equal(audioStreamId({ format: 'mpeg1' }, 0x8000), 0xc0);
   assert.equal(audioStreamId({ format: 'dts' }, 0x8200), 0x8a);
+});
+
+// A VTS with one title PGC, and the byte offset of each of its tables.
+function oneTitle(pre: string[] = []) {
+  const u8 = buildVTS({ pgcs: [{ bytes: buildPGC({ pre }) }] });
+  const dv = new DataView(u8.buffer);
+  return { u8, dv, ptt: dv.getUint32(0xc8) * 2048, pgcit: dv.getUint32(0xcc) * 2048 };
+}
+
+test('a PGC has at most 128 commands, all inside the file', () => {
+  const nop = '0000000000000000';
+  assert.equal(parseVTS(oneTitle(Array(128).fill(nop)).u8).pgcit[0].pgc.pre.length, 128);
+  assert.throws(() => parseVTS(oneTitle(Array(129).fill(nop)).u8), /129 commands/);
+  const short = oneTitle([nop]);
+  const table = short.pgcit + 16 + 0xec;
+  assert.throws(() => parseVTS(short.u8.subarray(0, table + 12)), /command table goes past/);
+});
+
+test('the number of PGCs and language units is limited', () => {
+  const many = oneTitle();
+  many.dv.setUint16(many.pgcit, 10001);
+  assert.throws(() => parseVTS(many.u8), /10001 PGCs/);
+  const vmg = buildVMG({ menus: [{ bytes: buildPGC() }] });
+  const dv = new DataView(vmg.buffer);
+  dv.setUint16(dv.getUint32(0xc8) * 2048, 101);
+  assert.throws(() => parseVMG(vmg), /101 language units/);
+});
+
+test('there are at most 99 title sets', () => {
+  assert.equal(parseVMG(buildVMG({ nrTitleSets: 99 })).nrTitleSets, 99);
+  assert.throws(() => parseVMG(buildVMG({ nrTitleSets: 100 })), /100 title sets/);
+});
+
+test('the chapter table is limited and in order', () => {
+  const titles = oneTitle();
+  titles.dv.setUint16(titles.ptt, 100);
+  assert.throws(() => parseVTS(titles.u8), /100 titles/);
+  const parts = oneTitle();
+  parts.dv.setUint32(parts.ptt + 4, 12 + 1000 * 4 - 1);
+  assert.throws(() => parseVTS(parts.u8), /1000 chapters/);
+  const order = buildVTS({ pgcs: [{ bytes: buildPGC() }, { bytes: buildPGC() }] });
+  const dv = new DataView(order.buffer);
+  dv.setUint32(dv.getUint32(0xc8) * 2048 + 12, 8);
+  assert.throws(() => parseVTS(order), /out of order/);
+});
+
+test.each([
+  [0xd8, 'cell address table'],
+  [0xdc, 'VOBU address map'],
+])('a table longer than the file is rejected (%s)', (field, name) => {
+  const { u8, dv } = oneTitle();
+  const sector = 3;
+  dv.setUint32(field, sector);
+  const table = buildCADT([{ cellId: 1 }]);
+  u8.set(table, sector * 2048);
+  // the length is at 4 in a cell address table, at 0 in an address map
+  dv.setUint32(sector * 2048 + (field === 0xd8 ? 4 : 0), 9000);
+  assert.throws(() => parseVTS(u8), new RegExp(name));
+});
+
+test('pointers to one PGC share it, and a disc’s PGCs are limited together', () => {
+  const nop = '0000000000000000';
+  const { u8, dv, pgcit } = oneTitle([nop, nop]);
+  dv.setUint16(pgcit, 2);
+  dv.setUint32(pgcit + 20, dv.getUint32(pgcit + 12)); // the same PGC again
+  const budget = ifoBudget();
+  const before = budget.pgcEntries;
+  const [a, b] = parseVTS(u8, budget).pgcit;
+  assert.strictEqual(a.pgc, b.pgc);
+  assert.equal(before - budget.pgcEntries, 2);
+  assert.throws(() => parseVTS(u8, { pgcEntries: 1 }), /too many cells and commands/);
+});
+
+test('there are at most 99 titles', () => {
+  const titles = Array(100).fill({ vtsN: 1, vtsTtn: 1 });
+  assert.throws(() => parseVMG(buildVMG({ titles })), /100 titles/);
 });
