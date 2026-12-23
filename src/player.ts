@@ -111,7 +111,7 @@ export class DvdPlayer extends EventTarget {
   destroyed = false;
   private listeners = new AbortController(); // of every DOM listener
   private pending: AbortController | null = null; // of the disc open() is loading
-  private loads = 0; // calls of load()
+  private loads = 0; // calls of open() and load()
   private frame = 0;
   private playing = false; // as last announced by 'play' or 'pause'
   private inMenuShown = false; // as last announced by 'menuopen' or 'menuclose'
@@ -454,6 +454,7 @@ export class DvdPlayer extends EventTarget {
   // show in the player and as an 'error' event; the promise doesn't reject.
   async open(source: DiscSource) {
     if (this.destroyed) return;
+    this.loads++;
     this.pending?.abort();
     const pending = (this.pending = new AbortController());
     this.unload();

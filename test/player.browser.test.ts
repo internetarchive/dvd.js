@@ -289,6 +289,20 @@ test('a listener can destroy the player or load another disc while one is being 
   assert.equal(inner.signal.aborted, false);
 });
 
+test('a listener can open a disc while another is being loaded', async () => {
+  const { player, events } = await started();
+  const outer = await Disc.open(source());
+  const next = source();
+  let opening: Promise<void> | undefined;
+  player.addEventListener('pause', () => (opening = player.open(next)), { once: true });
+  events.length = 0;
+  player.load(outer);
+  assert.equal(outer.signal.aborted, true);
+  await opening;
+  assert.strictEqual(player.disc.source, next);
+  assert.equal(events.filter(type => type === 'ready').length, 1);
+});
+
 test('a disc restarted as it stops is neither closed nor stopped', async () => {
   const { player, events } = await started({ post: EXIT });
   await toTitle(player);
