@@ -41,6 +41,100 @@ const source = await ArchiveSource.open('BigBuckBunny', null, 'dvdjs-big-buck-bu
 await DvdPlayer.create(document.querySelector('#player'), source);
 ```
 
+## Host API
+
+### Sources
+
+A source says where a disc's files are.
+
+```js
+// reads /metadata itself
+await ArchiveSource.open(identifier, imageName, mp4Identifier, { baseUrl, fetch, signal });
+
+// for a page that already has the item's /metadata
+ArchiveSource.fromFiles({
+  identifier,
+  title, // optional
+  files, // [{ name, source?, format?, length? }]
+  imageName, // optional: which disc image
+  extraItems, // optional: [{ identifier, files }] to take mp4s from too
+  baseUrl, // optional: instead of https://archive.org
+  fetch, // optional: instead of globalThis.fetch
+});
+
+new UrlSource(videoTsUrl, mp4DirUrl, { fetch });
+```
+
+`fetch` is used for every request the source and the player make. (`<video>`
+and `<audio>` elements load their own URLs, which start with `baseUrl`.) A
+request that gets an error status throws `HttpError`, which has `status` and
+`url`.
+
+**File resolver.** A host that needs full control of the URLs writes its own
+`DiscSource`:
+
+| Member | |
+| --- | --- |
+| `title`, `link` | shown to the viewer; `link` may be `null` |
+| `readFile(name, signal)` | the bytes of an IFO in `VIDEO_TS` |
+| `openStream(name, signal)` | a stream of a menu VOB |
+| `mp4(base, signal)` | `{ url, duration, derivative }` for `<base>.VOB`, or `null` |
+| `openNav?(base, signal)` | a stream of `<base>.nav.bin`, or `null` |
+| `extras?(base, signal)` | `{ main, audio, subsUrl }`, or `null` |
+| `probeDuration?(url, signal)` | seconds, for an mp4 with no `duration` |
+| `fetch?(url, init)` | used by the player for `subsUrl` |
+
+Stop when `signal` aborts.
+
+### Player
+
+```js
+const player = new DvdPlayer(container, { debug: false }); // an element or a ShadowRoot
+player.addEventListener('error', e => report(e.detail.error));
+await player.open(source); // never rejects: failures are 'error' events
+// ...
+player.destroy();
+```
+
+`DvdPlayer.create(container, source, options)` does the first and third of
+these, so listeners added to what it returns miss the loading. `open()` again
+replaces the disc. `load(disc)` takes a `Disc` you opened yourself; the player
+then owns it and destroys it. `destroy()` stops all playback, timers and
+requests and removes the player from the page.
+
+| Event | `detail` | When |
+| --- | --- | --- |
+| `ready` | `{ disc }` | a disc is loaded and waiting to be started |
+| `play` | `null` | video starts playing |
+| `pause` | `null` | it stops: paused, a still frame, or the disc stopped or failed |
+| `titlechange` | `{ title }` | a different title is playing |
+| `menuopen` | `{ domain }` | a disc menu comes up (`'VMGM'` or `'VTSM'`) |
+| `menuclose` | `null` | the disc leaves its menus |
+| `stop` | `null` | the disc stopped itself |
+| `notice` | `{ message }` | a passing message is shown to the viewer |
+| `error` | `{ error }` | the disc couldn't be opened or played |
+
+In a shadow root, put `dvd.css` in the root too, since a page's styles don't
+reach into it. Use an open shadow root: in a closed one the Audio, Subtitles
+and Angle lists close as soon as they open.
+
+### Using the layers alone
+
+Each of these can be imported on its own, and none touches the DOM when
+imported.
+
+| Import | |
+| --- | --- |
+| `@internetarchive/dvd.js/ifo` | IFO parser |
+| `@internetarchive/dvd.js/nav` | VOB scanner and subpictures |
+| `@internetarchive/dvd.js/vm` | the DVD virtual machine |
+| `@internetarchive/dvd.js/disc` | the disc model, `Disc.open(source, { signal })` and `disc.destroy()` |
+| `@internetarchive/dvd.js/sources` | `ArchiveSource`, `UrlSource`, `HttpError` |
+| `@internetarchive/dvd.js/player` | `DvdPlayer` |
+
+`Disc` works outside a browser when every mp4 it has to measure has a
+`duration`, or the source has `probeDuration`.
+
 To release, set the version in `package.json` and publish a GitHub release
 whose tag is that version. CI publishes it to npm. A version with a suffix
 (`0.1.0-alpha.0`) must be marked as a prerelease and goes to the `alpha` tag.
@@ -163,6 +257,7 @@ stored before it.
 Needs Node 24 or later, pnpm and Python 3.
 
     pnpm install
+    pnpm exec playwright install chromium   # for the player's tests
     pnpm dev                        # the demo, reloading as you edit
     pnpm serve                      # builds the demo: http://localhost:8000/
     pnpm test                       # Vitest and the Python tests
@@ -203,6 +298,7 @@ To play a disc from local files instead of archive.org:
 | `src/disc.ts` | Maps cells onto the mp4 timelines; streams the menu VOBs |
 | `src/archive.ts` | archive.org item access (and plain URLs for local use) |
 | `src/archive-types.ts` | The types of `src/archive.ts`, `DiscSource` among them |
+| `src/errors.ts` | `HttpError` |
 | `src/player.ts` | The player UI |
 | `tools/make-derivatives.mjs` | Makes the per-VOB mp4s with ffmpeg, and the audio, subtitle and button files |
 | `tools/make_derivatives.py` | The same, in Python |
