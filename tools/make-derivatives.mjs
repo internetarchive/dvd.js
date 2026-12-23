@@ -36,7 +36,7 @@ import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { SECTOR, audioStreamId, parseVMG, parseVTS } from '../src/ifo.ts';
-import { SUBTITLE_MAGIC, VobScanner, isNavPack, isSubpicturePack } from '../src/nav.js';
+import { SUBTITLE_MAGIC, VobScanner, isNavPack, isSubpicturePack } from '../src/nav.ts';
 
 const CHUNK = 8 * 1024 * 1024;
 

@@ -3,7 +3,7 @@
 // over the video from the highlight data in the menu VOB.
 
 import { Disc } from './disc.js';
-import { decodeSpu, paletteToRgb, parseSubtitles } from './nav.js';
+import { decodeSpu, paletteToRgb, parseSubtitles } from './nav.ts';
 import { Domain, DvdVM } from './vm.js';
 
 const END_EPSILON = 0.02; // a cell is over this close to its end

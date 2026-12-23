@@ -10,7 +10,7 @@
 
 import { Domain } from './vm.js';
 import { audioStreamId, parseVMG, parseVTS } from './ifo.ts';
-import { VobScanner, decodeSpu } from './nav.js';
+import { VobScanner, decodeSpu } from './nav.ts';
 
 const AUDIO_FORMAT = { ac3: 'Dolby Digital', dts: 'DTS', lpcm: 'PCM', mpeg1: 'MPEG', mpeg2ext: 'MPEG' };
 const AUDIO_KIND = { 2: 'for the visually impaired', 3: 'commentary', 4: 'commentary 2' };

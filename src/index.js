@@ -9,6 +9,6 @@ export {
   paletteToRgb,
   parseSubtitles,
   scanVob,
-} from './nav.js';
+} from './nav.ts';
 export { DvdPlayer } from './player.js';
 export { Domain, DvdVM } from './vm.js';
