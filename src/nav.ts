@@ -127,7 +127,7 @@ export function isSubpicturePack(u8: Uint8Array, off = 0) {
   if (!isStartCode(u8, off, 0xba)) return false;
   const p = off + 14 + (u8[off + 13] & 7);
   if (!isStartCode(u8, p, 0xbd)) return false;
-  const stream = u8[p + 9 + u8[p + 8]!]!;
+  const stream = u8[p + 9 + u8[p + 8]];
   return stream >= 0x20 && stream <= 0x3f;
 }
 
@@ -208,11 +208,11 @@ export function parseNavPack(u8: Uint8Array, off = 0): NavPack | null {
 
 function parsePts(u8: Uint8Array, off: number) {
   return (
-    ((u8[off]! >> 1) & 7) * 0x40000000 +
-    ((u8[off + 1]! << 22) |
-      ((u8[off + 2]! >> 1) << 15) |
-      (u8[off + 3]! << 7) |
-      (u8[off + 4]! >> 1))
+    ((u8[off] >> 1) & 7) * 0x40000000 +
+    ((u8[off + 1] << 22) |
+      ((u8[off + 2] >> 1) << 15) |
+      (u8[off + 3] << 7) |
+      (u8[off + 4] >> 1))
   );
 }
 
@@ -264,7 +264,7 @@ export class VobScanner {
     const vobu = this.vobus[this.vobus.length - 1];
     let p = off + 14 + (u8[off + 13] & 7);
     if (u8[p] !== 0 || u8[p + 1] !== 0 || u8[p + 2] !== 1) return;
-    const id = u8[p + 3]!;
+    const id = u8[p + 3];
     if (vobu && id >= 0xe0 && id <= 0xef) vobu.hasVideo = true;
     const heard = (stream: number) => {
       vobu!.hasAudio = true;
@@ -272,13 +272,10 @@ export class VobScanner {
     };
     if (vobu && id >= 0xc0 && id <= 0xdf) heard(id); // MPEG audio
     if (id !== 0xbd) return;
-    const end = Math.min(
-      p + 6 + ((u8[p + 4]! << 8) | u8[p + 5]!),
-      off + SECTOR,
-    );
-    const pts = u8[p + 7]! & 0x80 ? parsePts(u8, p + 9) : null;
-    p += 9 + u8[p + 8]!;
-    const stream = u8[p++]!;
+    const end = Math.min(p + 6 + ((u8[p + 4] << 8) | u8[p + 5]), off + SECTOR);
+    const pts = u8[p + 7] & 0x80 ? parsePts(u8, p + 9) : null;
+    p += 9 + u8[p + 8];
+    const stream = u8[p++];
     if (vobu && stream >= 0x80 && stream <= 0xa7) heard(stream); // AC-3, DTS, LPCM
     if (stream < 0x20 || stream > 0x3f) return;
     let cur = this.partial.get(stream);
@@ -288,7 +285,7 @@ export class VobScanner {
         pts,
         chunks: [],
         have: 0,
-        size: (u8[p]! << 8) | u8[p + 1]!,
+        size: (u8[p] << 8) | u8[p + 1],
         vobu: this.vobus.length - 1,
       };
       this.partial.set(stream, cur);
@@ -370,10 +367,10 @@ export function decodeSpu(data: Uint8Array): Spu {
           p += 2;
           break;
         case 0x05:
-          spu.x1 = (data[p]! << 4) | (data[p + 1]! >> 4);
-          spu.x2 = ((data[p + 1]! & 0xf) << 8) | data[p + 2]!;
-          spu.y1 = (data[p + 3]! << 4) | (data[p + 4]! >> 4);
-          spu.y2 = ((data[p + 4]! & 0xf) << 8) | data[p + 5]!;
+          spu.x1 = (data[p] << 4) | (data[p + 1] >> 4);
+          spu.x2 = ((data[p + 1] & 0xf) << 8) | data[p + 2];
+          spu.y1 = (data[p + 3] << 4) | (data[p + 4] >> 4);
+          spu.y2 = ((data[p + 4] & 0xf) << 8) | data[p + 5];
           p += 6;
           break;
         case 0x06:
@@ -408,7 +405,7 @@ export function decodeSpu(data: Uint8Array): Spu {
   const decodeField = (offset: number, startLine: number) => {
     let nib = offset * 2;
     const read = () => {
-      const byte = data[nib >> 1]!;
+      const byte = data[nib >> 1];
       const v = nib & 1 ? byte & 0xf : byte >> 4;
       nib++;
       return v;
