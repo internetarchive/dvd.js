@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>dvd.js</title>
+    <style>body{color:#ddd;background:#111;margin:0;font:15px/1.5 system-ui,sans-serif}main{max-width:960px;margin:0 auto;padding:16px}h1{margin:0 0 12px;font-size:20px}h1 small{font-size:14px;font-weight:400}a{color:#ffd500}form{gap:8px;margin:16px 0;display:flex}form input{min-width:0;color:inherit;font:inherit;background:#000;border:1px solid #444;border-radius:4px;flex:1;padding:8px}form button{font:inherit;cursor:pointer;background:#ffd500;border:0;border-radius:4px;padding:8px 16px;font-weight:600}.help{color:#999;font-size:13px}</style>
+    <script type="module" crossorigin src="./assets/index-DnSfKlUp.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DRLHi1ZT.css">
+  </head>
+  <body>
+    <main>
+      <h1 id="title">dvd.js</h1>
+      <div id="player"></div>
+      <div id="picker" hidden>
+        <p>Plays a DVD image from an archive.org item, menus included, by streaming the item’s mp4s.</p>
+        <form>
+          <input name="item" placeholder="archive.org identifier" aria-label="archive.org identifier" required />
+          <button>Play</button>
+        </form>
+        <p>Try:</p>
+        <ul>
+          <li>
+            BBS: The Documentary (three discs, still menus, titles split across several VOBs):
+            <a href="?item=BBS_Documentary_DVD_Set&amp;iso=BBS%20Documentary%20Disc%201.iso&amp;mp4item=dvdjs-bbs-documentary-demo">disc 1</a>,
+            <a href="?item=BBS_Documentary_DVD_Set&amp;iso=BBS%20Documentary%20Disc%202.iso&amp;mp4item=dvdjs-bbs-documentary-demo">disc 2</a>,
+            <a href="?item=BBS_Documentary_DVD_Set&amp;iso=BBS%20Documentary%20Disc%203.iso&amp;mp4item=dvdjs-bbs-documentary-demo">disc 3</a>
+          </li>
+          <li>
+            GET LAMP (two discs, an interactive version that asks what to watch next, hidden buttons over the video):
+            <a href="?item=GET_LAMP_The_Text_Adventure_Documentary&amp;iso=GET%20LAMP%20The%20Text%20Adventure%20Documentary%20Disc%201.ISO&amp;mp4item=dvdjs-get-lamp-demo">disc 1</a>,
+            <a href="?item=GET_LAMP_The_Text_Adventure_Documentary&amp;iso=GET%20LAMP%20The%20Text%20Adventure%20Documentary%20Disc%202.ISO&amp;mp4item=dvdjs-get-lamp-demo">disc 2</a>
+          </li>
+          <li><a href="?item=ultimate-dvd-demo-1998&amp;mp4item=dvdjs-ultimate-dvd-demo">Ultimate DVD Demo</a> (a four-angle scene, eight 5.1 language tracks, angle and language menus)</li>
+          <li><a href="?item=BigBuckBunny&amp;mp4item=dvdjs-big-buck-bunny-demo">Big Buck Bunny</a> (animated menus, extras, 14 title sets)</li>
+          <li><a href="?item=dvdjs-nina-vision-demo">Nina Vision</a> (animated menus, 8 titles)</li>
+          <li><a href="?item=APOLLO_16MM_ONBOARD_SELECT_VIEWS">Apollo 16mm onboard select views</a> (no menu; plays from the archive’s own mp4)</li>
+        </ul>
+      </div>
+      <p class="help" id="help" hidden>
+        Menus: click a button, or use the arrow keys and Enter. Space pauses, ←/→ skip 10 seconds, M opens the disc menu, F is full screen. Titles with more than one audio track, with subtitles or with several camera angles get Audio, Subtitles and Angle buttons under the video (or press A, S and C).
+      </p>
+      <footer class="help">
+        <a href="./">All demos</a> · Source code: <a href="https://github.com/rajbot/dvd.js">github.com/rajbot/dvd.js</a> (GPL-2.0-or-later)
+      </footer>
+    </main>
+  </body>
+</html>
