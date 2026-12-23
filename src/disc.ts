@@ -164,21 +164,30 @@ export class MenuScan {
     this.decoded = new WeakMap();
   }
 
-  async run(stream: ReadableStream<Uint8Array>, maxBytes: number) {
+  async run(stream: ReadableStream<Uint8Array>, maxBytes: number, signal?: AbortSignal) {
     const reader = stream.getReader();
-    let bytes = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        this.complete = true;
-        return;
+    // Cancelling also covers a stream whose source takes no notice of the signal.
+    const cancel = () => void reader.cancel().catch(() => {});
+    if (signal?.aborted) return cancel();
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      let bytes = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (signal?.aborted) return;
+        if (done) {
+          this.complete = true;
+          return;
+        }
+        this.push(value);
+        bytes += value.length;
+        if (bytes >= maxBytes) {
+          await reader.cancel();
+          return;
+        }
       }
-      this.push(value);
-      bytes += value.length;
-      if (bytes >= maxBytes) {
-        await reader.cancel();
-        return;
-      }
+    } finally {
+      signal?.removeEventListener('abort', cancel);
     }
   }
 
@@ -293,12 +302,34 @@ function layoutCells(cellTable: CellAddress[], vobuSectors: number[], pgcs: PGC[
   return cells;
 }
 
-function probeDuration(url: string) {
+// The default DiscSource.probeDuration: a <video> reads the mp4's header.
+function probeWithVideo(url: string, signal: AbortSignal) {
   return new Promise<number>((resolve, reject) => {
+    if (typeof document === 'undefined')
+      throw new Error(`No duration known for ${url}: outside a browser the source needs probeDuration()`);
+    signal.throwIfAborted();
     const video = document.createElement('video');
+    const release = () => {
+      video.onloadedmetadata = video.onerror = null;
+      signal.removeEventListener('abort', abort);
+      video.removeAttribute('src');
+      video.load();
+    };
+    const abort = () => {
+      release();
+      reject(signal.reason);
+    };
     video.preload = 'metadata';
-    video.onloadedmetadata = () => resolve(video.duration);
-    video.onerror = () => reject(new Error(`Could not load ${url}`));
+    video.onloadedmetadata = () => {
+      const { duration } = video;
+      release();
+      resolve(duration);
+    };
+    video.onerror = () => {
+      release();
+      reject(new Error(`Could not load ${url}`));
+    };
+    signal.addEventListener('abort', abort, { once: true });
     video.src = url;
   });
 }
@@ -309,16 +340,41 @@ export class Disc {
   vts: Record<number, VTS>;
   sets: Map<string, VobSet>;
   declare maxScanBytes: number;
+  private controller = new AbortController();
 
-  static async open(source: DiscSource, { maxMenuBytes = 512 * 1024 * 1024 } = {}) {
-    const vmg = parseVMG(await source.readFile('VIDEO_TS.IFO'));
+  // Aborting `signal` stops the loading, and afterwards does what destroy() does.
+  static async open(
+    source: DiscSource,
+    { maxMenuBytes = 512 * 1024 * 1024, signal }: { maxMenuBytes?: number; signal?: AbortSignal } = {},
+  ) {
+    const controller = new AbortController();
+    const abort = () => controller.abort(signal!.reason);
+    signal?.throwIfAborted();
+    signal?.addEventListener('abort', abort, { once: true });
+    try {
+      return await Disc.read(source, maxMenuBytes, controller);
+    } catch (err) {
+      controller.abort(); // the requests still in flight
+      throw err;
+    }
+  }
+
+  private static async read(source: DiscSource, maxMenuBytes: number, controller: AbortController) {
+    const { signal } = controller;
+    const read = async (name: string) => {
+      const data = await source.readFile(name, signal);
+      signal.throwIfAborted();
+      return data;
+    };
+    const vmg = parseVMG(await read('VIDEO_TS.IFO'));
     const numbers = Array.from({ length: vmg.nrTitleSets }, (_, i) => i + 1);
-    const ifos = await Promise.all(numbers.map(n => source.readFile(`VTS_${pad(n)}_0.IFO`)));
+    const ifos = await Promise.all(numbers.map(n => read(`VTS_${pad(n)}_0.IFO`)));
     const vts: Record<number, VTS> = {};
     numbers.forEach((n, i) => {
       vts[n] = parseVTS(ifos[i]);
     });
     const disc = new Disc(source, vmg, vts);
+    disc.controller = controller;
 
     const menuPgcs = (units: LanguageUnit[]) => units.flatMap(lu => lu.pgcit.map(srp => srp.pgc));
     const jobs = [
@@ -363,6 +419,7 @@ export class Disc {
       );
     }
     await Promise.all(jobs);
+    signal.throwIfAborted();
     disc.scanMenus(maxMenuBytes);
     return disc;
   }
@@ -372,6 +429,16 @@ export class Disc {
     this.vmg = vmg;
     this.vts = vts;
     this.sets = new Map();
+  }
+
+  // Aborted by destroy().
+  get signal() {
+    return this.controller.signal;
+  }
+
+  // Stop reading the menu and title VOBs, and everything else still in flight.
+  destroy() {
+    this.controller.abort();
   }
 
   private async addSet(
@@ -395,21 +462,26 @@ export class Disc {
     this.sets.set(set.key, set);
     // Title sets are split into VTS_xx_1.VOB, _2.VOB, ...: one mp4 each.
     for (const base of bases) {
-      const mp4 = await this.source.mp4(base);
+      this.signal.throwIfAborted();
+      const mp4 = await this.source.mp4(base, this.signal);
       if (!mp4) break;
-      const extras = domain === Domain.VTS && this.source.extras ? await this.source.extras(base) : null;
+      this.signal.throwIfAborted();
+      const extras = domain === Domain.VTS && this.source.extras ? await this.source.extras(base, this.signal) : null;
       set.files.push({ ...mp4, base, start: 0, extras });
     }
     for (let i = 1; i < set.files.length; i++) {
       const prev = set.files[i - 1];
-      prev.duration ??= await probeDuration(prev.url);
+      this.signal.throwIfAborted();
+      prev.duration ??= this.source.probeDuration
+        ? await this.source.probeDuration(prev.url, this.signal)
+        : await probeWithVideo(prev.url, this.signal);
       set.files[i].start = prev.start + prev.duration;
     }
   }
 
   // A VOB set's buttons as a file of their own, if someone made one.
   openNav(base: string) {
-    return this.source.openNav ? this.source.openNav(base).catch(() => null) : Promise.resolve(null);
+    return this.source.openNav ? this.source.openNav(base, this.signal).catch(() => null) : Promise.resolve(null);
   }
 
   // Start reading the menu VOBs. Nothing waits for this: the menus play as
@@ -421,8 +493,12 @@ export class Disc {
       set.scan = new MenuScan();
       // A menu VOB can be hundreds of megabytes; its buttons are a few of them.
       this.openNav(set.menuVob.replace(/\.VOB$/, ''))
-        .then(stream => stream || this.source.openStream(set.menuVob!))
-        .then(stream => set.scan!.run(stream, maxBytes))
+        .then(stream => {
+          if (stream) return stream;
+          this.signal.throwIfAborted();
+          return this.source.openStream(set.menuVob!, this.signal);
+        })
+        .then(stream => set.scan!.run(stream, maxBytes, this.signal))
         .catch(err => {
           set.scan!.error = err;
         });
@@ -433,12 +509,12 @@ export class Disc {
   // plays. Title VOBs are too big to read, so buttons over a title's video
   // only work when the set has a nav file.
   scanTitle(set: VobSet) {
-    if (set.menuVob || set.navRequested || !set.files.length) return;
+    if (this.signal.aborted || set.menuVob || set.navRequested || !set.files.length) return;
     set.navRequested = true;
     this.openNav(set.files[0].base).then(stream => {
       if (!stream) return;
       set.scan = new MenuScan();
-      set.scan.run(stream, this.maxScanBytes).catch(err => {
+      set.scan.run(stream, this.maxScanBytes, this.signal).catch(err => {
         set.scan!.error = err;
       });
     });

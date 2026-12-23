@@ -24,6 +24,30 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./ifo": {
+      "types": "./dist/ifo.d.ts",
+      "default": "./dist/ifo.js"
+    },
+    "./nav": {
+      "types": "./dist/nav.d.ts",
+      "default": "./dist/nav.js"
+    },
+    "./vm": {
+      "types": "./dist/vm.d.ts",
+      "default": "./dist/vm.js"
+    },
+    "./disc": {
+      "types": "./dist/disc.d.ts",
+      "default": "./dist/disc.js"
+    },
+    "./sources": {
+      "types": "./dist/archive.d.ts",
+      "default": "./dist/archive.js"
+    },
+    "./player": {
+      "types": "./dist/player.d.ts",
+      "default": "./dist/player.js"
+    },
     "./dvd.css": "./dvd.css",
     "./package.json": "./package.json"
   },
@@ -50,10 +74,13 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@internetarchive/elements": "^1.18.4",
     "@types/node": "^26.0.1",
+    "@vitest/browser-playwright": "^4.1.12",
     "eslint": "^10.6.0",
     "eslint-plugin-html": "^8.1.4",
     "globals": "^17.0.0",
+    "playwright": "^1.61.1",
     "prettier": "^3.9.4",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.62.1",

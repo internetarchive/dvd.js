@@ -4,6 +4,7 @@
 // over the video from the highlight data in the menu VOB.
 
 import type { DiscSource } from './archive.ts';
+import { HttpError } from './errors.ts';
 import {
   Disc,
   type AudioTrack,
@@ -27,6 +28,23 @@ import { Domain, DvdVM, type CellStep, type Step } from './vm.ts';
 export interface DvdPlayerOptions {
   debug?: boolean;
 }
+
+// What each event's detail holds.
+export interface DvdPlayerEventDetails {
+  ready: { disc: Disc }; // a disc is loaded and waiting to be started
+  play: null;
+  pause: null; // by the viewer, on a still frame, or because the disc stopped or failed
+  titlechange: { title: number };
+  menuopen: { domain: Domain };
+  menuclose: null;
+  stop: null; // the disc stopped itself
+  notice: { message: string };
+  error: { error: Error };
+}
+
+export type DvdPlayerEventMap = { [K in keyof DvdPlayerEventDetails]: CustomEvent<DvdPlayerEventDetails[K]> };
+
+type Listener<K extends keyof DvdPlayerEventMap> = (event: DvdPlayerEventMap[K]) => void;
 
 interface PopupMenu {
   wrap: HTMLDivElement;
@@ -89,7 +107,16 @@ function clock(seconds: number) {
     : `${Math.floor(s / 60)}:${pad(s % 60)}`;
 }
 
-export class DvdPlayer {
+export class DvdPlayer extends EventTarget {
+  destroyed = false;
+  private listeners = new AbortController(); // of every DOM listener
+  private pending: AbortController | null = null; // of the disc open() is loading
+  private loads = 0; // calls of open() and load()
+  private frame = 0;
+  private playing = false; // as last announced by 'play' or 'pause'
+  private inMenuShown = false; // as last announced by 'menuopen' or 'menuclose'
+  private titleShown: number | null = null; // as last announced by 'titlechange'
+  private flashTimer?: ReturnType<typeof setTimeout>;
   debug: boolean;
   disc: Disc;
   vm: DvdVM;
@@ -140,19 +167,15 @@ export class DvdPlayer {
   declare lastHli?: HighlightInfo;
   declare scratch?: HTMLCanvasElement;
 
-  // source: an ArchiveSource or UrlSource (see archive.ts)
-  static async create(container: HTMLElement, source: DiscSource, options: DvdPlayerOptions = {}) {
+  // source: an ArchiveSource, a UrlSource or any other DiscSource
+  static async create(container: HTMLElement | ShadowRoot, source: DiscSource, options: DvdPlayerOptions = {}) {
     const player = new DvdPlayer(container, options);
-    player.message('Loading disc…');
-    try {
-      player.load(await Disc.open(source));
-    } catch (err) {
-      player.fail(err);
-    }
+    await player.open(source);
     return player;
   }
 
-  constructor(container: HTMLElement, { debug = false }: DvdPlayerOptions = {}) {
+  constructor(container: HTMLElement | ShadowRoot, { debug = false }: DvdPlayerOptions = {}) {
+    super();
     this.debug = debug;
     this.disc = null!;
     this.vm = null!;
@@ -187,14 +210,84 @@ export class DvdPlayer {
       this.syncAudio();
       this.draw();
       this.refresh();
-      requestAnimationFrame(frame);
+      // an event listener may have destroyed the player during this frame
+      if (!this.destroyed) this.frame = requestAnimationFrame(frame);
     };
-    requestAnimationFrame(frame);
+    this.frame = requestAnimationFrame(frame);
+  }
+
+  // ---- events ----------------------------------------------------------------
+
+  override addEventListener<K extends keyof DvdPlayerEventMap>(
+    type: K,
+    listener: Listener<K>,
+    options?: boolean | AddEventListenerOptions,
+  ): void;
+  override addEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | AddEventListenerOptions,
+  ): void;
+  override addEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | AddEventListenerOptions,
+  ) {
+    super.addEventListener(type, listener, options);
+  }
+
+  override removeEventListener<K extends keyof DvdPlayerEventMap>(
+    type: K,
+    listener: Listener<K>,
+    options?: boolean | EventListenerOptions,
+  ): void;
+  override removeEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | EventListenerOptions,
+  ): void;
+  override removeEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | EventListenerOptions,
+  ) {
+    super.removeEventListener(type, listener, options);
+  }
+
+  private emit<K extends keyof DvdPlayerEventDetails>(type: K, detail: DvdPlayerEventDetails[K]) {
+    if (!this.destroyed) this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+
+  private setPlaying(playing: boolean) {
+    if (playing === this.playing) return;
+    this.playing = playing;
+    this.emit(playing ? 'play' : 'pause', null);
+  }
+
+  // `video` says it is playing.
+  private markPlaying(video: HTMLVideoElement) {
+    if (video !== this.current || !this.step || this.still) return;
+    if (this.paused) {
+      if (video.paused) return; // stale: it has been paused since
+      // resumed from outside the player, by the system's media controls say
+      this.paused = false;
+      this.message(null);
+    }
+    this.setPlaying(true);
+  }
+
+  private setMenuShown(domain: Domain | null) {
+    const inMenu = domain === Domain.VMGM || domain === Domain.VTSM;
+    if (inMenu === this.inMenuShown) return;
+    this.inMenuShown = inMenu;
+    if (inMenu) this.emit('menuopen', { domain });
+    else this.emit('menuclose', null);
   }
 
   // ---- DOM -------------------------------------------------------------------
 
-  private build(container: HTMLElement) {
+  private build(container: HTMLElement | ShadowRoot) {
+    const { signal } = this.listeners;
     this.root = el('div', 'dvd-player');
     this.root.tabIndex = 0;
     this.stage = el('div', 'dvd-stage');
@@ -210,11 +303,15 @@ export class DvdPlayer {
     this.note.hidden = true;
     this.alt = el('audio'); // plays audio tracks the mp4 doesn't have
     this.alt.preload = 'auto';
-    this.alt.addEventListener('error', () => this.audioFailed());
-    this.alt.addEventListener('seeked', () => {
-      if (this.altSeekAt) this.altLead = Math.min(AUDIO_LEAD_MAX, (performance.now() - this.altSeekAt) / 1000);
-      this.altSeekAt = 0;
-    });
+    this.alt.addEventListener('error', () => this.audioFailed(), { signal });
+    this.alt.addEventListener(
+      'seeked',
+      () => {
+        if (this.altSeekAt) this.altLead = Math.min(AUDIO_LEAD_MAX, (performance.now() - this.altSeekAt) / 1000);
+        this.altSeekAt = 0;
+      },
+      { signal },
+    );
     this.stage.append(this.canvas, this.note, this.banner, this.alt);
 
     const button = (label: string, title: string, onClick: () => void) => {
@@ -222,7 +319,7 @@ export class DvdPlayer {
       b.type = 'button';
       b.title = title;
       b.setAttribute('aria-label', title);
-      b.addEventListener('click', onClick);
+      b.addEventListener('click', onClick, { signal });
       return b;
     };
     const ui = (this.ui = {} as Controls);
@@ -234,13 +331,21 @@ export class DvdPlayer {
     ui.seek.min = '0';
     ui.seek.step = 'any';
     ui.seek.setAttribute('aria-label', 'Seek');
-    ui.seek.addEventListener('input', () => {
-      this.seeking = true;
-    });
-    ui.seek.addEventListener('change', () => {
-      this.seeking = false;
-      this.seek(Number(ui.seek.value));
-    });
+    ui.seek.addEventListener(
+      'input',
+      () => {
+        this.seeking = true;
+      },
+      { signal },
+    );
+    ui.seek.addEventListener(
+      'change',
+      () => {
+        this.seeking = false;
+        this.seek(Number(ui.seek.value));
+      },
+      { signal },
+    );
     ui.time = el('span', 'dvd-time');
     ui.where = el('span', 'dvd-where');
     ui.menu = button('Menu', 'Disc menu', () => this.menu());
@@ -272,7 +377,7 @@ export class DvdPlayer {
     ui.volume.step = '0.05';
     ui.volume.value = '1';
     ui.volume.setAttribute('aria-label', 'Volume');
-    ui.volume.addEventListener('input', () => this.setVolume(Number(ui.volume.value), false));
+    ui.volume.addEventListener('input', () => this.setVolume(Number(ui.volume.value), false), { signal });
     ui.full = button('⛶', 'Full screen', () => this.toggleFullscreen());
     this.controls = el('div', 'dvd-controls');
     this.controls.append(
@@ -295,15 +400,23 @@ export class DvdPlayer {
     this.root.append(this.stage, this.controls);
     container.append(this.root);
 
-    this.canvas.addEventListener('mousemove', e => this.pointer(e, false));
-    this.canvas.addEventListener('click', e => this.pointer(e, true));
-    this.root.addEventListener('keydown', e => this.key(e));
-    document.addEventListener('click', e => {
-      if (!(e.target instanceof Element && e.target.closest('.dvd-menu'))) this.closePopups();
-    });
+    this.canvas.addEventListener('mousemove', e => this.pointer(e, false), { signal });
+    this.canvas.addEventListener('click', e => this.pointer(e, true), { signal });
+    this.root.addEventListener('keydown', e => this.key(e), { signal });
+    document.addEventListener(
+      'click',
+      e => {
+        // Inside a shadow root the target seen here is the shadow host, but
+        // the path still has the elements.
+        const path = e.composedPath();
+        if (![ui.audio, ui.subs, ui.angle].some(menu => path.includes(menu.wrap))) this.closePopups();
+      },
+      { signal },
+    );
   }
 
   message(text: string | null, action: string | null = null, onAction: (() => void) | null = null) {
+    if (this.destroyed) return;
     this.banner.hidden = !text;
     this.bannerText.textContent = text || '';
     this.bannerButton.hidden = !action;
@@ -312,18 +425,23 @@ export class DvdPlayer {
   }
 
   notice(text: string) {
+    if (this.destroyed) return;
     this.note.textContent = text;
     this.note.hidden = false;
     clearTimeout(this.noteTimer);
     this.noteTimer = setTimeout(() => {
       this.note.hidden = true;
     }, 8000);
+    this.emit('notice', { message: text });
   }
 
   fail(err: unknown) {
+    if (this.destroyed) return;
     console.error(err);
+    const error = err instanceof Error ? err : new Error(String(err));
+    this.message(error.message || String(error));
     this.halt();
-    this.message((err as Error).message || String(err));
+    this.emit('error', { error });
   }
 
   log(...args: unknown[]) {
@@ -332,13 +450,99 @@ export class DvdPlayer {
 
   // ---- starting and stopping -------------------------------------------------
 
+  // Load a disc from a source, in place of whatever the player has. Failures
+  // show in the player and as an 'error' event; the promise doesn't reject.
+  async open(source: DiscSource) {
+    if (this.destroyed) return;
+    this.loads++;
+    this.pending?.abort();
+    const pending = (this.pending = new AbortController());
+    this.unload();
+    // a listener of what unload() announced may have taken over
+    if (pending.signal.aborted) return;
+    this.message('Loading disc…');
+    let disc: Disc;
+    try {
+      disc = await Disc.open(source, { signal: pending.signal });
+    } catch (err) {
+      // aborted: destroy() or a later open() or load() took over
+      if (!pending.signal.aborted) this.fail(err);
+      return;
+    }
+    if (pending.signal.aborted) return disc.destroy();
+    this.pending = null; // the disc is now load()'s to destroy
+    this.load(disc);
+  }
+
+  // The player owns a disc it is given: it destroys it when another is loaded
+  // and when the player is destroyed.
   load(disc: Disc) {
+    if (this.destroyed) return disc.destroy();
+    const load = ++this.loads;
+    this.pending?.abort();
+    this.pending = null;
+    this.unload(disc);
+    // a listener of what unload() announced may have destroyed the player or
+    // loaded something else
+    if (this.destroyed || load !== this.loads) {
+      if (this.disc !== disc) disc.destroy();
+      return;
+    }
     this.disc = disc;
     this.vm = new DvdVM(disc, { log: line => this.log(line) });
     this.message(disc.source.title, '▶︎ Play', () => this.start());
+    this.emit('ready', { disc });
+  }
+
+  // Drop the disc and everything playing from it.
+  private unload(keep?: Disc) {
+    const { disc } = this;
+    if (!disc) return;
+    this.stopPlayback();
+    clearTimeout(this.flashTimer);
+    clearTimeout(this.noteTimer);
+    this.note.hidden = true;
+    for (const video of this.videos.values()) this.release(video);
+    this.videos.clear();
+    this.video = this.incoming = null;
+    this.disc = null!;
+    this.vm = null!;
+    this.set = null;
+    this.flash = null;
+    this.drawn = null;
+    this.paused = false;
+    this.skippedMenus = false;
+    this.seeking = false;
+    this.timelineFor = undefined;
+    this.lastHli = undefined;
+    this.failedAudio.clear();
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    if (disc !== keep) disc.destroy();
+    this.announceStopped(); // last, so that listeners find the player empty
+  }
+
+  private release(video: HTMLVideoElement) {
+    video.pause();
+    video.removeAttribute('src');
+    video.load(); // lets go of the file
+    video.remove();
+  }
+
+  // Stop for good and take the player out of the page.
+  destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.pending?.abort();
+    this.pending = null;
+    cancelAnimationFrame(this.frame);
+    this.listeners.abort();
+    this.unload();
+    this.bannerButton.onclick = null;
+    this.root.remove();
   }
 
   start() {
+    if (!this.vm) return;
     this.message(null);
     this.paused = false;
     this.skippedMenus = false;
@@ -347,16 +551,29 @@ export class DvdPlayer {
   }
 
   halt() {
+    this.stopPlayback();
+    this.announceStopped();
+  }
+
+  private stopPlayback() {
     this.clearStill();
     this.step = null;
     this.segments = [];
     for (const video of this.videos.values()) video.pause();
     this.applyTracks();
+    this.titleShown = null;
+  }
+
+  private announceStopped() {
+    this.setPlaying(false);
+    // a 'pause' listener may have started the disc again
+    if (!this.step) this.setMenuShown(null);
   }
 
   // Run a VM entry point and play whatever it settles on. Returns false if the
   // VM had nowhere to go (a null step).
   go(navigate: () => Step | null) {
+    if (this.destroyed || !this.vm) return false;
     try {
       const step = navigate();
       if (!step) return false;
@@ -368,11 +585,13 @@ export class DvdPlayer {
   }
 
   play(step: Step | null) {
+    if (this.destroyed) return;
     this.clearStill();
     for (let empty = 0; step; empty++) {
       if (step.type === 'stop') {
-        this.halt();
         this.message('The disc has stopped.', '▶︎ Play again', () => this.start());
+        this.halt();
+        if (!this.step) this.emit('stop', null);
         return;
       }
       const cell = step as CellStep;
@@ -389,7 +608,9 @@ export class DvdPlayer {
         step = this.vm.cellEnded();
       } else if (!this.skippedMenus) {
         this.skippedMenus = true;
+        const { vm } = this;
         this.notice('No streaming video was found for this disc’s menus, so the first title is playing.');
+        if (this.vm !== vm) return; // a 'notice' listener dropped the disc
         step = this.vm.jumpTitle(1);
         empty = 0;
       } else {
@@ -416,6 +637,16 @@ export class DvdPlayer {
       index++;
     }
     this.playSegment(index, offset);
+    this.announce(step);
+  }
+
+  // Tell the host which menu or title is now up.
+  private announce(step: CellStep) {
+    this.setMenuShown(step.domain);
+    // a 'menuopen' or 'menuclose' listener may have gone somewhere else
+    if (this.step !== step || !this.inTitle || this.vm.title === this.titleShown) return;
+    this.titleShown = this.vm.title;
+    this.emit('titlechange', { title: this.titleShown });
   }
 
   playSegment(index: number, offset = 0) {
@@ -432,15 +663,19 @@ export class DvdPlayer {
   }
 
   resumeVideo(video: HTMLVideoElement) {
-    video.play().catch((err: Error) => {
-      if (err.name === 'NotAllowedError') {
+    video.play().then(
+      () => this.markPlaying(video),
+      (err: Error) => {
+        // only autoplay being refused, and only if this is still the picture wanted
+        if (err.name !== 'NotAllowedError' || video !== this.current || !this.step) return;
         this.paused = true;
         this.message('', '▶︎ Play', () => {
           this.message(null);
           this.togglePause();
         });
-      }
-    });
+        this.setPlaying(false);
+      },
+    );
   }
 
   videoFor(file: Segment['file']) {
@@ -454,14 +689,25 @@ export class DvdPlayer {
       video.volume = this.volume;
       video.muted = this.muted;
       video.src = file.url;
-      video.addEventListener('timeupdate', () => this.tick());
-      video.addEventListener('ended', () => this.tick());
-      const ready = () => this.arrived(video!);
-      video.addEventListener('seeked', ready);
-      video.addEventListener('canplay', ready);
-      video.addEventListener('error', () => {
-        if (video!.getAttribute('src')) this.fail(new Error(`Could not play ${file.url}`));
+      // Events still queued for a video that has been let go are ignored.
+      const on = (type: string, listener: () => void) =>
+        video!.addEventListener(
+          type,
+          () => {
+            if (this.videos.get(file.url) === video) listener();
+          },
+          { signal: this.listeners.signal },
+        );
+      on('timeupdate', () => this.tick());
+      on('ended', () => this.tick());
+      on('seeked', () => this.arrived(video!));
+      on('canplay', () => this.arrived(video!));
+      on('playing', () => this.markPlaying(video!));
+      on('pause', () => {
+        // paused from outside the player, by the system's media controls say
+        if (video === this.current && video!.paused && !video!.ended) this.setPlaying(false);
       });
+      on('error', () => this.fail(new Error(`Could not play ${file.url}`)));
       this.stage.insertBefore(video, this.canvas);
     }
     this.videos.set(file.url, video);
@@ -469,9 +715,7 @@ export class DvdPlayer {
       if (this.videos.size <= MAX_VIDEOS) break;
       if (old === this.video || old === video) continue;
       this.videos.delete(url);
-      old.removeAttribute('src');
-      old.load();
-      old.remove();
+      this.release(old);
     }
     return video;
   }
@@ -539,14 +783,15 @@ export class DvdPlayer {
   // pressed when seconds is 255.
   hold(seconds: number) {
     const video = this.current!;
-    video.pause();
     this.still = { timer: null };
+    video.pause();
     if (seconds < 255) {
       this.still.timer = setTimeout(() => {
         this.still = null;
         this.go(() => this.vm.cellEnded());
       }, seconds * 1000);
     }
+    this.setPlaying(false);
   }
 
   clearStill() {
@@ -563,8 +808,12 @@ export class DvdPlayer {
   togglePause() {
     if (!this.step || this.still) return;
     this.paused = !this.paused;
-    if (this.paused) this.current!.pause();
-    else this.resumeVideo(this.current!);
+    if (this.paused) {
+      this.current!.pause();
+      this.setPlaying(false);
+    } else {
+      this.resumeVideo(this.current!);
+    }
   }
 
   // Length of the current PGC and where each of its cells starts.
@@ -691,13 +940,7 @@ export class DvdPlayer {
     if (this.subStream) {
       const { file } = seg!;
       const stream = this.subStream;
-      file.subs ??= fetch(file.extras!.subsUrl!)
-        .then(res => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`${res.status} for ${res.url}`))))
-        .then(buf => parseSubtitles(new Uint8Array(buf)))
-        .catch(err => {
-          console.warn('dvd.js: could not load subtitles:', err);
-          return new Map<number, SubtitleUnit[]>();
-        });
+      file.subs ??= this.loadSubtitles(file.extras!.subsUrl!);
       file.subs.then(streams => {
         const now = this.segments[this.segment];
         if (now && now.file === file && this.subStream === stream) this.subs = streams.get(stream.id) || [];
@@ -705,6 +948,18 @@ export class DvdPlayer {
     }
     this.fillPickers();
     this.setVolume(this.volume, this.muted);
+  }
+
+  private async loadSubtitles(url: string) {
+    const { source, signal } = this.disc;
+    try {
+      const res = await (source.fetch ? source.fetch(url, { signal }) : fetch(url, { signal }));
+      if (!res.ok) throw new HttpError(res.status, res.statusText, url);
+      return parseSubtitles(new Uint8Array(await res.arrayBuffer()));
+    } catch (err) {
+      if (!signal.aborted) console.warn('dvd.js: could not load subtitles:', err);
+      return new Map<number, SubtitleUnit[]>();
+    }
   }
 
   // Fill the Audio and Subtitles buttons' lists with the title's tracks.
@@ -790,7 +1045,8 @@ export class DvdPlayer {
   // Arrow keys and Escape inside an open list.
   popupKey(event: KeyboardEvent, list: Element) {
     const items = [...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const focused = (this.root.getRootNode() as Document | ShadowRoot).activeElement;
+    const at = items.indexOf(focused as HTMLButtonElement);
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       const next = items[(at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length];
       if (next) next.focus();
@@ -1057,7 +1313,8 @@ export class DvdPlayer {
     const button = state.hli.buttons[n - 1];
     this.flash = n;
     this.paused = false;
-    setTimeout(() => {
+    clearTimeout(this.flashTimer);
+    this.flashTimer = setTimeout(() => {
       this.flash = null;
     }, ACTION_FLASH);
     const time = this.inTitle ? this.cellTime() : null;

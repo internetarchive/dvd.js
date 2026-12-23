@@ -52,6 +52,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       # The tests also use python3, which the Ubuntu runner has.
+      - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test
       # Publish with npm (not pnpm) so npm provenance / trusted publishing works.
       - env:
