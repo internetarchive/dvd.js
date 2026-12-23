@@ -2,7 +2,7 @@
 // by seeking around the streaming mp4s. Menu buttons are drawn on a canvas
 // over the video from the highlight data in the menu VOB.
 
-import { Disc } from './disc.js';
+import { Disc } from './disc.ts';
 import { decodeSpu, paletteToRgb, parseSubtitles } from './nav.ts';
 import { Domain, DvdVM } from './vm.ts';
 

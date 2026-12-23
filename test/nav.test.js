@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { MenuScan } from '../src/disc.js';
+import { MenuScan } from '../src/disc.ts';
 import { SUBTITLE_MAGIC, VobScanner, decodeSpu, isNavPack, isSubpicturePack, paletteToRgb, parseSubtitles } from '../src/nav.ts';
 
 const SECTOR = 2048;
