@@ -148,9 +148,15 @@ const cellKey = ({ vobId, cellId }: CellPosition) => `${vobId}:${cellId}`;
 const MIN_SEGMENT = 0.1;
 const GUESSED_VOBU = 0.5; // seconds, for cells no PGC gives a time for
 // What the scans of one disc retain between them, at most. A disc's menus and
-// button files come to a few thousand VOBUs and a few MB of subpictures.
+// button files come to a few thousand VOBUs, and the subpictures of their cells
+// with buttons to a few MB.
 const MAX_SCAN_VOBUS = 100000; // over 11 hours of video at 0.4 s each
 const MAX_SCAN_SPU_BYTES = 64 * 1024 * 1024;
+
+// What a disc's IFOs may come to together: a few MB in practice, and under
+// 20 MB with a VOBU address map entry for every sector of a dual-layer disc.
+const MAX_DISC_IFO_BYTES = 64 * 1024 * 1024;
+const IFO_READS = 4; // at a time
 
 // NAV packs and subpictures of a menu VOB, filled in as the VOB streams in.
 export class MenuScan {
@@ -162,7 +168,7 @@ export class MenuScan {
   private decoded: WeakMap<SpuUnit, Spu | null>; // null: it can't be decoded
 
   constructor(budget?: ScanBudget) {
-    this.scanner = new VobScanner(budget);
+    this.scanner = new VobScanner(budget, { highlightsOnly: true });
     this.timed = 0; // VOBUs that have been given a time
     this.cells = new Map(); // "vobId:cellId" -> { first, last } VOBU indexes of the cell
     this.complete = false;
@@ -298,7 +304,8 @@ export class MenuScan {
 // the cell address table gives the order, the PGCs give the durations.
 function layoutCells(cellTable: CellAddress[], vobuSectors: Uint32Array, pgcs: PGC[]) {
   const durations = new Map<string, number>();
-  for (const pgc of pgcs) {
+  // search pointers may share a PGC
+  for (const pgc of new Set(pgcs)) {
     pgc.cells.forEach((cell, i) => {
       const pos = pgc.cellPositions[i];
       if (pos && cell.playbackTime > 0) durations.set(cellKey(pos), cell.playbackTime);
@@ -392,19 +399,26 @@ export class Disc {
 
   private static async read(source: DiscSource, maxMenuBytes: number, controller: AbortController) {
     const { signal } = controller;
+    let ifoBytes = 0;
     const read = async (name: string) => {
       const data = await source.readFile(name, signal);
       signal.throwIfAborted();
+      if ((ifoBytes += data.length) > MAX_DISC_IFO_BYTES)
+        throw new Error(`The disc's IFO files are larger than ${MAX_DISC_IFO_BYTES} bytes together`);
       return data;
     };
     const budget = ifoBudget(); // one for all the IFOs
     const vmg = parseVMG(await read('VIDEO_TS.IFO'), budget);
     const numbers = Array.from({ length: vmg.nrTitleSets }, (_, i) => i + 1);
-    const ifos = await Promise.all(numbers.map(n => read(`VTS_${pad(n)}_0.IFO`)));
     const vts: Record<number, VTS> = {};
-    numbers.forEach((n, i) => {
-      vts[n] = parseVTS(ifos[i], budget);
-    });
+    // Each IFO is parsed as it arrives, so only those being read are held.
+    const waiting = [...numbers];
+    const readTitleSets = async () => {
+      for (let n = waiting.shift(); n !== undefined; n = waiting.shift()) {
+        vts[n] = parseVTS(await read(`VTS_${pad(n)}_0.IFO`), budget);
+      }
+    };
+    await Promise.all(Array.from({ length: IFO_READS }, readTitleSets));
     const disc = new Disc(source, vmg, vts);
     disc.controller = controller;
 

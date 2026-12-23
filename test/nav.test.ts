@@ -339,6 +339,7 @@ test('a subpicture that cannot be decoded is no highlight, and is tried once', (
 test('scanners stop retaining when the budget they share runs out', () => {
   const budget = { vobus: 3, spuBytes: 100 };
   const nav = navPack({ startPtm: 0, endPtm: 45000, vobId: 1, cellId: 1 });
+  // no highlightsOnly: every unit is kept
   const first = new VobScanner(budget);
   first.push(nav);
   first.push(pesPack(0xbd, spuUnit(), 0x20)); // fits
@@ -373,4 +374,40 @@ test('a subtitle file has a limited number of units', () => {
   const file = new Uint8Array(8 + 200001 * 7);
   file.set([...SUBTITLE_MAGIC].map(c => c.charCodeAt(0)));
   assert.throws(() => parseSubtitles(file), /Too many units/);
+});
+
+test('a menu scan keeps only the subpictures a highlight can be drawn from', () => {
+  const button = { x1: 0, x2: 9, y1: 0, y2: 9, up: 1, down: 1, left: 1, right: 1, cmd: [0, 0, 0, 0, 0, 0, 0, 0] };
+  const nav = (cellId: number, buttons: ButtonSpec[] = []) =>
+    navPack({ startPtm: 0, endPtm: 45000, vobId: 1, cellId, buttons });
+  const unit = () => pesPack(0xbd, spuUnit(), 0x20);
+  // room for a few units, many times fewer than the subtitles before the menu
+  const budget = { vobus: 1000, spuBytes: 400 };
+  const scan = new MenuScan(budget);
+  for (let cell = 1; cell <= 20; cell++) {
+    scan.push(nav(cell));
+    for (let i = 0; i < 5; i++) scan.push(unit());
+  }
+  // the buttons come on after the picture they are lit on
+  scan.push(nav(21));
+  scan.push(unit());
+  scan.push(unit());
+  scan.push(nav(21, [button]));
+  assert.equal(scan.stateAt('1:21', 100)!.spu!.width, 4);
+  assert.deepEqual(
+    scan.scanner.spus.get(0x20)!.map(u => u.vobu),
+    [20],
+  );
+  // and in a cell with buttons every picture stays
+  scan.push(unit());
+  assert.equal(scan.scanner.spus.get(0x20)!.length, 2);
+});
+
+test('a scan that is not for highlights alone keeps every subpicture', () => {
+  const scanner = new VobScanner();
+  scanner.push(navPack({ startPtm: 0, endPtm: 45000, vobId: 1, cellId: 1 }));
+  scanner.push(pesPack(0xbd, spuUnit(), 0x20));
+  scanner.push(pesPack(0xbd, spuUnit(), 0x20));
+  scanner.push(navPack({ startPtm: 45000, endPtm: 90000, vobId: 1, cellId: 2 }));
+  assert.equal(scanner.spus.get(0x20)!.length, 2);
 });

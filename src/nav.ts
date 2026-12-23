@@ -216,7 +216,9 @@ const SPU_OVERHEAD = 64; // counted per unit, so that empty units aren't free
 
 // Incremental VOB scanner: push() bytes as they arrive (any chunk size). It
 // keeps only what the player needs: the VOBUs (NAV packs) in file order and
-// the reassembled subpicture units of each SPU stream.
+// the reassembled subpicture units of each SPU stream. With `highlightsOnly`,
+// it keeps the units a button highlight can be drawn from: in a cell that has
+// no buttons so far, that is each stream's latest.
 export class VobScanner {
   vobus: Vobu[];
   spus: Map<number, SpuUnit[]>;
@@ -225,9 +227,16 @@ export class VobScanner {
   private budget: ScanBudget;
   private partial: Map<number, PartialSpu>;
   private carry: Uint8Array | null;
+  private highlightsOnly: boolean;
+  private cellStart = 0; // index of the first VOBU of the cell being read
+  private cellHasButtons = false;
 
-  constructor(budget: ScanBudget = { vobus: Infinity, spuBytes: Infinity }) {
+  constructor(
+    budget: ScanBudget = { vobus: Infinity, spuBytes: Infinity },
+    { highlightsOnly = false }: { highlightsOnly?: boolean } = {},
+  ) {
     this.budget = budget;
+    this.highlightsOnly = highlightsOnly;
     this.full = false;
     this.vobus = [];
     this.spus = new Map(); // stream -> [{ pts, data, vobu }]
@@ -260,6 +269,7 @@ export class VobScanner {
         return;
       }
       this.budget.vobus--;
+      this.enterCell(nav);
       this.vobus.push({
         sector,
         hasVideo: false,
@@ -302,6 +312,7 @@ export class VobScanner {
     cur.have += end - p;
     if (cur.have < cur.size) return;
     this.partial.delete(stream);
+    if (this.highlightsOnly && !this.cellHasButtons) this.release(stream, this.cellStart);
     if (cur.size + SPU_OVERHEAD > this.budget.spuBytes) return;
     this.budget.spuBytes -= cur.size + SPU_OVERHEAD;
     const data = new Uint8Array(cur.have);
@@ -312,6 +323,28 @@ export class VobScanner {
     }
     if (!this.spus.has(stream)) this.spus.set(stream, []);
     this.spus.get(stream)!.push({ pts: cur.pts, data: data.slice(0, cur.size), vobu: cur.vobu });
+  }
+
+  // Follows which cell the VOBUs are in. A cell left without buttons has no
+  // highlights, so its subpictures can go.
+  private enterCell({ pci, dsi }: NavPack) {
+    const prev = this.vobus[this.vobus.length - 1];
+    if (!prev || prev.dsi.vobId !== dsi.vobId || prev.dsi.cellId !== dsi.cellId) {
+      if (this.highlightsOnly && !this.cellHasButtons) {
+        for (const stream of this.spus.keys()) this.release(stream, this.cellStart);
+      }
+      this.cellStart = this.vobus.length;
+      this.cellHasButtons = false;
+    }
+    if (pci.hli.status && pci.hli.buttons.length) this.cellHasButtons = true;
+  }
+
+  // Drop a stream's units from VOBU `from` on, and give back their budget.
+  private release(stream: number, from: number) {
+    const units = this.spus.get(stream);
+    while (units?.length && units[units.length - 1].vobu >= from) {
+      this.budget.spuBytes += units.pop()!.data.length + SPU_OVERHEAD;
+    }
   }
 }
 

@@ -144,14 +144,44 @@ test('pointers to one PGC share it, and a disc’s PGCs are limited together', (
   dv.setUint16(pgcit, 2);
   dv.setUint32(pgcit + 20, dv.getUint32(pgcit + 12)); // the same PGC again
   const budget = ifoBudget();
-  const before = budget.pgcEntries;
+  const before = budget.entries;
   const [a, b] = parseVTS(u8, budget).pgcit;
   assert.strictEqual(a.pgc, b.pgc);
-  assert.equal(before - budget.pgcEntries, 2);
-  assert.throws(() => parseVTS(u8, { pgcEntries: 1 }), /too many cells and commands/);
+  // two commands and one chapter, two search pointers and the PGC itself
+  assert.equal(before - budget.entries, 2 + 1 + 2 + 16);
+  assert.throws(() => parseVTS(u8, { entries: 20 }), /too many entries/);
 });
 
 test('there are at most 99 titles', () => {
   const titles = Array(100).fill({ vtsN: 1, vtsTtn: 1 });
   assert.throws(() => parseVMG(buildVMG({ titles })), /100 titles/);
+});
+
+test('cell addresses, chapters and empty PGCs count against the disc’s budget', () => {
+  const { u8, dv } = oneTitle();
+  u8.set(buildCADT([{ cellId: 1 }, { cellId: 2 }]), 3 * 2048);
+  dv.setUint32(0xd8, 3);
+  dv.setUint32(0xe0, 3); // the same table, parsed twice
+  const budget = ifoBudget();
+  const before = budget.entries;
+  parseVTS(u8, budget);
+  // the PGC, its search pointer, its chapter, and two addresses twice
+  assert.equal(before - budget.entries, 16 + 1 + 1 + 4);
+  assert.throws(() => parseVTS(u8, { entries: before - budget.entries - 1 }), /too many entries/);
+});
+
+test('a chapter table read over and over runs out of budget', () => {
+  const u8 = new Uint8Array(2048 + 8 + 99 * 4 + 999 * 4 + 16);
+  const dv = new DataView(u8.buffer);
+  u8.set([...'DVDVIDEO-VTS'].map(c => c.charCodeAt(0)));
+  dv.setUint32(0xc8, 1);
+  dv.setUint16(2048, 99);
+  const first = 8 + 99 * 4;
+  // offsets alternate, so every other title has the same 999 chapters
+  for (let i = 0; i < 99; i++) dv.setUint32(2048 + 8 + i * 4, i % 2 ? first + 999 * 4 : first);
+  dv.setUint32(2048 + 4, first + 999 * 4 - 1);
+  const budget = ifoBudget();
+  assert.throws(() => {
+    for (let set = 0; set < 99; set++) parseVTS(u8, budget);
+  }, /too many entries/);
 });

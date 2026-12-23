@@ -151,3 +151,41 @@ test('menus are read one at a time, and the one on screen at once', async () => 
   assert.deepEqual(source.opened, ['VIDEO_TS.VOB', 'VTS_02_0.VOB', 'VTS_01_0.VOB']);
   disc.destroy();
 });
+
+test('a PGC that several search pointers name is laid out once', async () => {
+  const pgc = buildPGC({ cells: [{ time: 0x00001040 }] });
+  const vts = buildVTS({ pgcs: [{ bytes: pgc }, { bytes: pgc }] });
+  const dv = new DataView(vts.buffer);
+  const pgcit = dv.getUint32(0xcc) * 2048;
+  dv.setUint32(pgcit + 20, dv.getUint32(pgcit + 12));
+  const source = new FakeSource();
+  source.readFile = async name => (name === 'VIDEO_TS.IFO' ? buildVMG({}) : vts);
+  const walk = vi.spyOn(Array.prototype, 'forEach');
+  const disc = await Disc.open(source);
+  const { cells } = disc.vts[1].pgcit[0].pgc;
+  assert.equal(walk.mock.contexts.filter(list => list === cells).length, 1);
+  walk.mockRestore();
+});
+
+// `count` title sets whose IFOs are each `size` bytes long.
+function bigDisc(count: number, size: number) {
+  const source = new FakeSource();
+  const stats = { reading: 0, most: 0 };
+  const vts = new Uint8Array(size);
+  vts.set(buildVTS({ pgcs: [] }));
+  source.readFile = async name => {
+    if (name === 'VIDEO_TS.IFO') return buildVMG({ nrTitleSets: count });
+    stats.most = Math.max(stats.most, ++stats.reading);
+    await new Promise(resolve => setTimeout(resolve));
+    stats.reading--;
+    return vts;
+  };
+  return { source, stats };
+}
+
+test('a disc’s IFOs are limited in size together, and read a few at a time', async () => {
+  const fits = bigDisc(12, 4 * 1024 * 1024);
+  assert.equal(Object.keys((await Disc.open(fits.source)).vts).length, 12);
+  assert.equal(fits.stats.most, 4);
+  await assert.rejects(Disc.open(bigDisc(99, 4 * 1024 * 1024).source), /larger than/);
+});
