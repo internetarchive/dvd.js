@@ -2,7 +2,7 @@
 
 export { ArchiveSource, UrlSource } from './archive.js';
 export { Disc } from './disc.js';
-export { audioStreamId, parseDvdTime, parseVMG, parseVTS } from './ifo.js';
+export { audioStreamId, parseDvdTime, parseVMG, parseVTS } from './ifo.ts';
 export {
   VobScanner,
   decodeSpu,

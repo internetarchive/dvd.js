@@ -2,7 +2,7 @@
 // (SPU) packet reassembly and RLE decoding. Only the menu VOBs are scanned in
 // the browser; they carry the button tables and highlight overlays.
 
-import { SECTOR } from './ifo.js';
+import { SECTOR } from './ifo.ts';
 
 const PCI = 0x2d; // PCI payload offset inside a NAV pack
 const DSI = 0x407; // DSI payload offset inside a NAV pack

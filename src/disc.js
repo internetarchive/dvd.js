@@ -9,7 +9,7 @@
 // and the button tables, and their subpictures give the button highlights.
 
 import { Domain } from './vm.js';
-import { audioStreamId, parseVMG, parseVTS } from './ifo.js';
+import { audioStreamId, parseVMG, parseVTS } from './ifo.ts';
 import { VobScanner, decodeSpu } from './nav.js';
 
 const AUDIO_FORMAT = { ac3: 'Dolby Digital', dts: 'DTS', lpcm: 'PCM', mpeg1: 'MPEG', mpeg2ext: 'MPEG' };

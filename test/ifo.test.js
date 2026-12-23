@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { audioStreamId, parseDvdTime, parseVMG, parseVTS } from '../src/ifo.js';
+import { audioStreamId, parseDvdTime, parseVMG, parseVTS } from '../src/ifo.ts';
 import { buildPGC, buildVMG, buildVTS } from './helpers.js';
 
 test('parseDvdTime reads BCD times at the disc frame rate', () => {
