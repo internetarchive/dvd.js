@@ -94,6 +94,21 @@ function buildPGCIUT(pgcs: SrpSpec[]) {
 
 type Table = [field: number, bytes: Uint8Array];
 
+// A cell address table: where each cell is stored, in the order given.
+export function buildCADT(cells: { vobId?: number; cellId: number }[]) {
+  const u8 = new Uint8Array(8 + cells.length * 12);
+  const dv = new DataView(u8.buffer);
+  dv.setUint32(4, u8.length - 1);
+  cells.forEach((cell, i) => {
+    const off = 8 + i * 12;
+    dv.setUint16(off, cell.vobId || 1);
+    dv.setUint8(off + 2, cell.cellId);
+    dv.setUint32(off + 4, i * 100);
+    dv.setUint32(off + 8, i * 100 + 99);
+  });
+  return u8;
+}
+
 function assemble(magic: string, header: (dv: DataView, u8: Uint8Array) => void, tables: Table[]) {
   const sectors = 1 + tables.length;
   const u8 = new Uint8Array(sectors * 2048 + 2048);
