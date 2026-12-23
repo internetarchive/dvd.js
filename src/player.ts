@@ -144,7 +144,7 @@ export class DvdPlayer {
   declare lastHli?: HighlightInfo;
   declare scratch?: HTMLCanvasElement;
 
-  // source: an ArchiveSource or UrlSource (see archive.js)
+  // source: an ArchiveSource or UrlSource (see archive.ts)
   static async create(
     container: HTMLElement,
     source: DiscSource,

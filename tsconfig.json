@@ -15,7 +15,6 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": true,
-    "allowJs": true,
     "noEmit": true
   },
   "include": ["src", "test", "vite.config.ts", "vite.config.demo.ts", "vitest.config.ts"]

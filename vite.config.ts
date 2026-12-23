@@ -16,9 +16,7 @@ export default defineConfig({
     minify: false,
     sourcemap: true,
     lib: {
-      entry: globSync('**/*.{js,ts}', { cwd: src }).map(file =>
-        resolve(src, file),
-      ),
+      entry: globSync('**/*.ts', { cwd: src }).map(file => resolve(src, file)),
       formats: ['es'],
     },
     rolldownOptions: {

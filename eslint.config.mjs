@@ -30,11 +30,11 @@ export default defineConfig(
     },
   },
   {
-    files: ['src/**/*.js', '**/*.html'],
+    files: ['**/*.html'],
     languageOptions: { globals: globals.browser },
   },
   {
-    files: ['test/**/*.js', 'tools/**/*.mjs'],
+    files: ['tools/**/*.mjs'],
     languageOptions: { globals: globals.node },
   },
   {

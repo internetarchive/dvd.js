@@ -1,5 +1,9 @@
 # dvd.js
 
+This is the Internet Archive's modified fork of
+[rajbot/dvd.js](https://github.com/rajbot/dvd.js), written by Raj Kumar. See
+[About this fork](#about-this-fork).
+
 **Demo: https://www.bitstream.io/dvd.js/** — pick a disc from the list, or try
 [BBS: The Documentary](https://www.bitstream.io/dvd.js/?item=BBS_Documentary_DVD_Set&iso=BBS%20Documentary%20Disc%201.iso&mp4item=dvdjs-bbs-documentary-demo) or
 [Big Buck Bunny](https://www.bitstream.io/dvd.js/?item=BigBuckBunny&mp4item=dvdjs-big-buck-bunny-demo)
@@ -20,8 +24,10 @@ between them or turn subtitles off. See
 
     index.html?item=<archive.org identifier>[&iso=<image file name>][&mp4item=<identifier>]
 
-No build step and no dependencies: `index.html` loads the ES modules in `src/`
-directly, so the repository can be served as is (for example from GitHub Pages).
+No runtime dependencies. The source in `src/` is TypeScript, so browsers can't
+load it directly: the demo page (`index.html`) goes through Vite, and
+`pnpm build:demo` writes a static copy of it to `dist-demo/` that can be served
+from anywhere (for example GitHub Pages).
 
 ## Using it as a package
 
@@ -47,8 +53,8 @@ Any other version must be a commit on `main` and goes to `latest`.
 2. The IFO files are fetched from inside the image
    (`/download/<id>/<image>/VIDEO_TS%2FVIDEO_TS.IFO`); they are a few kilobytes
    and hold the whole structure of the disc.
-3. The DVD virtual machine (`src/vm.js`) runs the disc's commands and decides
-   which cell to play. The player (`src/player.js`) plays it by seeking a
+3. The DVD virtual machine (`src/vm.ts`) runs the disc's commands and decides
+   which cell to play. The player (`src/player.ts`) plays it by seeking a
    `<video>` element to that cell's place in the mp4 of its VOB.
 4. For menus, the menu VOB is read from inside the image as a stream while
    the menu's mp4 is already playing. Its NAV packs give the button positions
@@ -157,16 +163,21 @@ stored before it.
 Needs Node 24 or later, pnpm and Python 3.
 
     pnpm install
-    pnpm serve                      # http://localhost:8000/
+    pnpm dev                        # the demo, reloading as you edit
+    pnpm serve                      # builds the demo: http://localhost:8000/
     pnpm test                       # Vitest and the Python tests
     pnpm lint
     pnpm typecheck
     pnpm build                      # ES modules and .d.ts files in dist/
+    pnpm build:demo                 # the demo page in dist-demo/
 
 `tools/serve.mjs` is a small static server that answers Range requests
-(`python -m http.server` doesn't, and video can't seek without them).
+(`python -m http.server` doesn't, and video can't seek without them). To play
+local files with it, pass `videots=` and `mp4=` URLs that it serves, or use
+`pnpm dev`, which serves the repository itself.
 
-To make the mp4s for a disc (needs ffmpeg, and 7z or bsdtar for images):
+To make the mp4s for a disc (needs Node 24, ffmpeg, and 7z or bsdtar for
+images):
 
     node tools/make-derivatives.mjs <disc image | VIDEO_TS dir> <out dir>
 
@@ -186,12 +197,12 @@ To play a disc from local files instead of archive.org:
 
 | File | |
 | --- | --- |
-| `src/ifo.js` | IFO parser (VMG and VTS: PGCs, cells, titles, chapters, menus) |
-| `src/nav.js` | VOB scanner: NAV packs (buttons), subpicture decoding |
-| `src/vm.js` | DVD virtual machine: registers, command interpreter, PGC state machine |
-| `src/disc.js` | Maps cells onto the mp4 timelines; streams the menu VOBs |
-| `src/archive.js` | archive.org item access (and plain URLs for local use) |
-| `src/player.js` | The player UI |
+| `src/ifo.ts` | IFO parser (VMG and VTS: PGCs, cells, titles, chapters, menus) |
+| `src/nav.ts` | VOB scanner: NAV packs (buttons), subpicture decoding |
+| `src/vm.ts` | DVD virtual machine: registers, command interpreter, PGC state machine |
+| `src/disc.ts` | Maps cells onto the mp4 timelines; streams the menu VOBs |
+| `src/archive.ts` | archive.org item access (and plain URLs for local use) |
+| `src/player.ts` | The player UI |
 | `tools/make-derivatives.mjs` | Makes the per-VOB mp4s with ffmpeg, and the audio, subtitle and button files |
 | `tools/make_derivatives.py` | The same, in Python |
 
@@ -232,12 +243,30 @@ Found while building this; it shapes the design.
   eight 5.1 language tracks and an angle menu (Ultimate DVD Demo), and one
   with no menu.
 
+## About this fork
+
+The Internet Archive's copy of dvd.js was forked from
+[rajbot/dvd.js](https://github.com/rajbot/dvd.js) by Raj Kumar at commit
+`ccd8f6c0982625293dacf14db9720486b94ceeab`, and has been modified since
+December 2026: TypeScript sources, a build and test toolchain, and an npm
+package. The git history has the details. The license is unchanged,
+GPL-2.0-or-later.
+
+To pull in upstream changes:
+
+    git remote add upstream https://github.com/rajbot/dvd.js.git
+    git fetch upstream
+    git merge upstream/main
+
+Upstream's `src/*.js` and `test/*.js` files are `.ts` here. Git's rename
+detection carries upstream's edits over to the renamed files.
+
 ## License
 
 GPL-2.0-or-later; see `COPYING`.
 
 dvd.js contains no code from other projects, but the DVD virtual machine
-(`src/vm.js`) follows the design of [libdvdnav](https://code.videolan.org/videolan/libdvdnav)'s
-and the IFO parser (`src/ifo.js`) follows the structure layouts in
+(`src/vm.ts`) follows the design of [libdvdnav](https://code.videolan.org/videolan/libdvdnav)'s
+and the IFO parser (`src/ifo.ts`) follows the structure layouts in
 [libdvdread](https://code.videolan.org/videolan/libdvdread). Both are
 GPL-2.0-or-later, so dvd.js uses the same license.

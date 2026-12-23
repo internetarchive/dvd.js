@@ -18,7 +18,7 @@ and for menu VOBs, and title sets with buttons over the video:
 
 The mp4 timeline is the VOB's presentation timeline with every timestamp
 discontinuity closed up (see the README). The IFO and VOB parsing here
-mirrors src/ifo.js and src/nav.js, keeping only what this tool needs.
+mirrors src/ifo.ts and src/nav.ts, keeping only what this tool needs.
 
 Requires Python 3.8+ (standard library only), ffmpeg, and 7z or bsdtar when
 given a disc image.
@@ -97,7 +97,7 @@ def js_json(value, indent=1, depth=0):
     return brackets[0] + inner + ("," + inner).join(items) + "\n" + " " * (indent * depth) + brackets[1]
 
 
-# ---- IFO files (src/ifo.js) -------------------------------------------------
+# ---- IFO files (src/ifo.ts) -------------------------------------------------
 
 
 def u16(b, off):
@@ -170,7 +170,7 @@ def parse_vts(b):
     }
 
 
-# ---- VOBs (src/nav.js) ------------------------------------------------------
+# ---- VOBs (src/nav.ts) ------------------------------------------------------
 
 PCI = 0x2D  # PCI payload offset inside a NAV pack
 DSI = 0x407  # DSI payload offset inside a NAV pack
