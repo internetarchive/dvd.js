@@ -16,9 +16,9 @@ import {
   type VobSet,
 } from './disc.ts';
 import {
-  decodeSpu,
   paletteToRgb,
   parseSubtitles,
+  spuDecoder,
   type Button,
   type HighlightInfo,
   type Spu,
@@ -75,8 +75,8 @@ interface Timeline {
   total: number;
 }
 
-// A subtitle unit, decoded the first time it is wanted.
-type Subtitle = SubtitleUnit & { spu?: Spu | null }; // null: it can't be decoded
+// A subtitle unit with its picture.
+type Subtitle = SubtitleUnit & { spu: Spu };
 
 // One entry of a popup list.
 type Choice<V> = [value: V, label: string, available: boolean, chosen: boolean];
@@ -144,7 +144,8 @@ export class DvdPlayer extends EventTarget {
   altSeekAt: number;
   subTrack: SubtitleTrack | null;
   subStream: { id: number; forcedOnly: boolean } | null;
-  subs: Subtitle[] | null;
+  subs: SubtitleUnit[] | null;
+  private decodeSubtitle = spuDecoder('subtitle');
   buttonStream: number | null;
   menus: string;
   declare root: HTMLDivElement;
@@ -1155,23 +1156,14 @@ export class DvdPlayer extends EventTarget {
     }
     if (found < 0) return null;
     const unit = this.subs[found];
-    if (unit.spu === undefined) {
-      try {
-        unit.spu = decodeSpu(unit.data);
-      } catch (err) {
-        console.warn('dvd.js: bad subtitle:', err);
-        unit.spu = null;
-      }
-    }
-    const { spu } = unit;
+    const spu = this.decodeSubtitle(unit.data);
     if (!spu?.pixels || (this.subStream.forcedOnly && !spu.forced)) return null;
     const start = unit.time + spu.startDelay / 90000;
     const stop = unit.time + (spu.stopDelay === null ? SUBTITLE_MAX : spu.stopDelay / 90000);
-    return time >= start && time < stop ? unit : null;
+    return time >= start && time < stop ? { ...unit, spu } : null;
   }
 
-  drawSubtitle({ spu: decoded }: Subtitle) {
-    const spu = decoded!;
+  drawSubtitle({ spu }: Subtitle) {
     const palette = this.step!.pgc.palette;
     const rgba = [0, 1, 2, 3].map(v => [
       ...paletteToRgb(palette[spu.palette[v]]),

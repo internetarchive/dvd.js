@@ -337,3 +337,26 @@ test('a subtitle that cannot be decoded is skipped, and is tried once', async ()
   assert.equal(player.subtitleAt(), null);
   assert.equal(warn.mock.calls.length, 1);
 });
+
+test('only the last few decoded subtitles are kept', async () => {
+  const { player } = await started();
+  await toTitle(player);
+  await vi.waitFor(() => assert.ok(player.subs));
+  player.video = player.current;
+  player.incoming = null;
+  player.subStream = { id: 0x20, forcedOnly: false };
+  // 2x2 pixels, shown from the start
+  const unit = () => ({
+    time: 0,
+    data: Uint8Array.from([0, 24, 0, 4, 0, 0, 0, 4, 5, 0, 0, 1, 0, 0, 1, 6, 0, 4, 0, 4, 1, 255, 0, 0]),
+  });
+  const units = Array.from({ length: 6 }, unit);
+  const picture = (n: number) => {
+    player.subs = [units[n]];
+    return (player.subtitleAt() as { spu: object }).spu;
+  };
+  const first = picture(0);
+  assert.strictEqual(picture(0), first);
+  for (let n = 1; n < 6; n++) picture(n);
+  assert.notStrictEqual(picture(0), first);
+});

@@ -27,11 +27,10 @@ import {
 } from './ifo.ts';
 import {
   VobScanner,
-  decodeSpu,
+  spuDecoder,
   type HighlightInfo,
   type ScanBudget,
   type Spu,
-  type SpuUnit,
   type SubtitleUnit,
   type Vobu,
 } from './nav.ts';
@@ -165,7 +164,7 @@ export class MenuScan {
   cells: Map<string, VobuRange>;
   complete: boolean;
   error: unknown;
-  private decoded: WeakMap<SpuUnit, Spu | null>; // null: it can't be decoded
+  private decode = spuDecoder('subpicture');
 
   constructor(budget?: ScanBudget) {
     this.scanner = new VobScanner(budget, { highlightsOnly: true });
@@ -173,7 +172,6 @@ export class MenuScan {
     this.cells = new Map(); // "vobId:cellId" -> { first, last } VOBU indexes of the cell
     this.complete = false;
     this.error = null;
-    this.decoded = new WeakMap();
   }
 
   async run(stream: ReadableStream<Uint8Array>, maxBytes: number, signal?: AbortSignal) {
@@ -203,6 +201,7 @@ export class MenuScan {
         }
       }
     } finally {
+      this.scanner.end();
       signal?.removeEventListener('abort', cancel);
     }
   }
@@ -266,9 +265,9 @@ export class MenuScan {
     const at = lo;
     let i = at;
     // "use the previous VOBU's highlight information"
-    while (i > range.first && vobus[i].pci.hli.status >= 2 && !vobus[i].pci.hli.buttons.length) i--;
+    while (i > range.first && vobus[i].pci.hli.status >= 2 && !vobus[i].pci.hli.btnNs) i--;
     const hli = vobus[i].pci.hli;
-    if (!hli.status || !hli.buttons.length) return null;
+    if (!hli.status || !hli.btnNs) return null;
     return { hli, spu: this.spuAt(range, at, stream) };
   }
 
@@ -286,16 +285,7 @@ export class MenuScan {
     }
     const found = units[lo - 1];
     if (!found || found.vobu < range.first) return null;
-    let spu = this.decoded.get(found);
-    if (spu === undefined) {
-      try {
-        spu = decodeSpu(found.data);
-      } catch (err) {
-        console.warn('dvd.js: bad subpicture:', err);
-        spu = null;
-      }
-      this.decoded.set(found, spu);
-    }
+    const spu = this.decode(found.data);
     return spu?.pixels ? spu : null;
   }
 }
