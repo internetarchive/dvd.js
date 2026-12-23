@@ -43,6 +43,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run && python3 -m unittest discover -s test",
     "serve": "node tools/serve.mjs",
+    "ghpages:build": "node tools/ghpages.mjs",
     "prepack": "pnpm run build"
   },
   "devDependencies": {

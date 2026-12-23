@@ -5,7 +5,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['atlas/', '.atlas/', '.claude/', 'dist/', 'coverage/']),
+  globalIgnores(['atlas/', '.atlas/', '.claude/', 'dist/', 'coverage/', 'ghpages/']),
   eslint.configs.recommended,
   {
     files: ['**/*.ts'],
