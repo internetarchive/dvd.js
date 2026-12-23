@@ -12,7 +12,8 @@ on:
       - synchronize
       - closed
 
-concurrency: preview-${{ github.ref }}
+# By number: on a merged PR, github.ref is the base branch.
+concurrency: preview-${{ github.event.pull_request.number }}
 
 env:
   PREVIEW_BRANCH: gh-pages
@@ -26,7 +27,10 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      # The preview step gets its own token, so none is left for the build.
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:

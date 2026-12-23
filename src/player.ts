@@ -404,6 +404,12 @@ export class DvdPlayer extends EventTarget {
     this.root.append(this.stage, this.controls);
     container.append(this.root);
 
+    const resized = new ResizeObserver(() => {
+      for (const menu of [ui.audio, ui.subs, ui.angle]) if (!menu.list.hidden) this.placePopup(menu);
+    });
+    resized.observe(this.root);
+    signal.addEventListener('abort', () => resized.disconnect());
+
     this.canvas.addEventListener('mousemove', e => this.pointer(e, false), { signal });
     this.canvas.addEventListener('click', e => this.pointer(e, true), { signal });
     this.root.addEventListener('keydown', e => this.key(e), { signal });
@@ -1033,10 +1039,24 @@ export class DvdPlayer extends EventTarget {
     if (!open) return;
     menu.list.hidden = false;
     menu.button.setAttribute('aria-expanded', 'true');
+    this.placePopup(menu);
     const item =
       menu.list.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)') ||
       menu.list.querySelector<HTMLElement>('button:not(:disabled)');
     if (item) item.focus();
+  }
+
+  // Keep an open list inside the player, 8px from its edges. It opens above and
+  // to the left of its button, which can be anywhere along the wrapped bar.
+  placePopup({ wrap, list }: PopupMenu) {
+    list.style.right = list.style.maxWidth = list.style.maxHeight = '';
+    const player = this.root.getBoundingClientRect();
+    // the size limits apply to the content: padding and border add 10px, and
+    // the list sits 6px above its button
+    list.style.maxWidth = `${player.width - 26}px`;
+    list.style.maxHeight = `${wrap.getBoundingClientRect().top - player.top - 24}px`;
+    const short = player.left + 8 - list.getBoundingClientRect().left;
+    if (short > 0) list.style.right = `${-short}px`;
   }
 
   closePopups() {
