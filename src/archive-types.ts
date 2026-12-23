@@ -51,6 +51,8 @@ export interface FromFilesOptions extends ArchiveSourceOptions {
   extraItems?: Mp4Item[]; // further items to take mp4s and their extras from
 }
 
+// One entry of an item's file list: the fields the player reads. Both the
+// /metadata JSON and @internetarchive/elements' item-metadata File satisfy it.
 export interface ArchiveFile {
   name: string;
   source?: string;

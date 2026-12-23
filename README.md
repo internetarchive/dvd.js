@@ -65,6 +65,10 @@ ArchiveSource.fromFiles({
 new UrlSource(videoTsUrl, mp4DirUrl, { fetch });
 ```
 
+The `files` can be the raw `/metadata` entries or the `File` models from
+`@internetarchive/elements` (`ArchiveFile` is the type both satisfy), so there
+is nothing to map.
+
 `fetch` is used for every request the source and the player make. (`<video>`
 and `<audio>` elements load their own URLs, which start with `baseUrl`.) A
 request that gets an error status throws `HttpError`, which has `status` and
