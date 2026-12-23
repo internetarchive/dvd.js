@@ -442,12 +442,9 @@ function parsePTTSRPT(dv: DataView, off: number) {
   atMost(n, MAX_TITLES, 'titles in a title set');
   const lastByte = dv.getUint32(off + 4);
   const offsets: number[] = [];
-  for (let i = 0; i < n; i++) {
-    offsets.push(dv.getUint32(off + 8 + i * 4));
-    // Titles' parts can't overlap, so the table is read once.
-    if (i && offsets[i] < offsets[i - 1]) throw new Error('Bad IFO: chapter table offsets are out of order');
-  }
+  for (let i = 0; i < n; i++) offsets.push(dv.getUint32(off + 8 + i * 4));
   const titles: PartOfTitle[][] = [];
+  // A title whose offset is past the next one's has no chapters.
   for (let i = 0; i < n; i++) {
     const end = i + 1 < n ? offsets[i + 1] : lastByte + 1;
     atMost(Math.floor((end - offsets[i]) / 4), MAX_PARTS, 'chapters in a title');

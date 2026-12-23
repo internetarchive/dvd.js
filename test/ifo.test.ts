@@ -111,7 +111,7 @@ test('there are at most 99 title sets', () => {
   assert.throws(() => parseVMG(buildVMG({ nrTitleSets: 100 })), /100 title sets/);
 });
 
-test('the chapter table is limited and in order', () => {
+test('the chapter table is limited, and out-of-order offsets are tolerated', () => {
   const titles = oneTitle();
   titles.dv.setUint16(titles.ptt, 100);
   assert.throws(() => parseVTS(titles.u8), /100 titles/);
@@ -121,7 +121,7 @@ test('the chapter table is limited and in order', () => {
   const order = buildVTS({ pgcs: [{ bytes: buildPGC() }, { bytes: buildPGC() }] });
   const dv = new DataView(order.buffer);
   dv.setUint32(dv.getUint32(0xc8) * 2048 + 12, 8);
-  assert.throws(() => parseVTS(order), /out of order/);
+  assert.deepEqual(parseVTS(order).ptts[0], []);
 });
 
 test.each([
