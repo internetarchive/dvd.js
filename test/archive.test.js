@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, vi } from 'vitest';
 import { ArchiveSource } from '../src/archive.js';
 
 const file = (name, source = 'original') => ({ name, source });
@@ -33,11 +33,11 @@ test("the archive's own derivative wins, and extras made for another mp4 are not
   assert.equal(await s.extras('VTS_01_1'), null);
 });
 
-test('extras come from the extras.json beside the mp4', async (t) => {
+test('extras come from the extras.json beside the mp4', async () => {
   const s = source([], 'disc.iso', ['disc.iso']);
   s.mp4Items.push({ identifier: 'extra', files: [file('dvdjs/VTS_01_1.mp4'), file('dvdjs/extras.json')] });
   const fetched = [];
-  t.mock.method(globalThis, 'fetch', async (url) => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
     fetched.push(url);
     return { ok: true, json: async () => ({ VTS_01_1: { main: '80', audio: ['81'], subs: true } }) };
   });
@@ -50,12 +50,12 @@ test('extras come from the extras.json beside the mp4', async (t) => {
   assert.equal(fetched.length, 1);
 });
 
-test("a VOB's nav file is found in any item, in the disc's own directory", async (t) => {
+test("a VOB's nav file is found in any item, in the disc's own directory", async () => {
   // The disc's item has the mp4; the nav file was only added to the second item.
   const s = source([file('Disc 2/VTS_01_0.mp4', 'derivative')]);
   s.mp4Items.push({ identifier: 'extra', files: [file('Disc 1/VTS_01_0.nav.bin'), file('Disc 2/VTS_01_0.nav.bin')] });
   const fetched = [];
-  t.mock.method(globalThis, 'fetch', async (url) => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
     fetched.push(url);
     return { ok: true, body: 'stream' };
   });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { parseVMG, parseVTS } from '../src/ifo.js';
 import { Domain, DvdVM } from '../src/vm.js';
 import { buildPGC, buildVMG, buildVTS, cmd } from './helpers.js';

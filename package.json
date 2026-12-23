@@ -1,12 +1,61 @@
 {
-  "name": "dvd.js",
-  "version": "0.1.0",
+  "name": "@internetarchive/dvd.js",
+  "version": "0.1.0-alpha.0",
   "description": "DVD-Video player for the browser that streams archive.org mp4 derivatives and runs the disc's menus in JavaScript",
   "license": "GPL-2.0-or-later",
+  "author": "Raj Kumar <raj@bitstream.io>",
+  "contributors": [
+    "Internet Archive"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/internetarchive/dvd.js.git"
+  },
+  "bugs": {
+    "url": "https://github.com/internetarchive/dvd.js/issues"
+  },
   "type": "module",
-  "private": true,
+  "packageManager": "pnpm@12.4.1",
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./dvd.css": "./dvd.css",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "dvd.css",
+    "README.md",
+    "COPYING"
+  ],
+  "sideEffects": [
+    "./dvd.css"
+  ],
   "scripts": {
-    "test": "node --test test/ && python3 -m unittest discover -s test",
-    "serve": "node tools/serve.mjs"
+    "build": "vite build && tsc -p tsconfig.build.json",
+    "lint": "eslint . && prettier \"**/*.ts\" --check",
+    "format": "eslint . --fix && prettier \"**/*.ts\" --write",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run && python3 -m unittest discover -s test",
+    "serve": "node tools/serve.mjs",
+    "ghpages:build": "node tools/ghpages.mjs",
+    "prepack": "pnpm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.0.1",
+    "eslint": "^10.6.0",
+    "eslint-plugin-html": "^8.1.4",
+    "globals": "^17.0.0",
+    "prettier": "^3.9.4",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.62.1",
+    "vite": "^8.1.2",
+    "vitest": "^4.1.9"
   }
 }

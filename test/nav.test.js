@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { MenuScan } from '../src/disc.js';
 import { SUBTITLE_MAGIC, VobScanner, decodeSpu, isNavPack, isSubpicturePack, paletteToRgb, parseSubtitles } from '../src/nav.js';
 
