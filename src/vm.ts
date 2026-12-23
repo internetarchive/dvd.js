@@ -87,6 +87,8 @@ const TT_PGCN = 6;
 const PTTN = 7;
 const HL_BTNN = 8;
 
+// The navigation commands and links one entry point may run before the VM
+// calls it a loop.
 const MAX_COMMANDS = 100000;
 
 function bitReader(bytes: Uint8Array) {
@@ -152,6 +154,7 @@ export class DvdVM {
   declare rsm: Resume | null;
   declare callTime: CallTime | null;
   declare stopped: boolean;
+  declare private budget: number; // what is left of MAX_COMMANDS
 
   // disc: { vmg, vts: { [n]: parsed VTS ifo } }
   constructor(disc: VmDisc, { menuLang = 'en', log = null }: VmOptions = {}) {
@@ -188,6 +191,7 @@ export class DvdVM {
     this.rsm = null;
     this.callTime = null;
     this.stopped = false;
+    this.refill();
   }
 
   get vts() {
@@ -277,6 +281,7 @@ export class DvdVM {
 
   // Called by the player when the current cell (and its still time) is over.
   cellEnded(): Step {
+    this.refill();
     return this.run(this.playCellPost());
   }
 
@@ -285,6 +290,7 @@ export class DvdVM {
   // `time` is how far into the current cell a title is, so that a button
   // over the video that calls a menu can be resumed from where it was.
   activateButton(cmd: Uint8Array, time: number | null = null) {
+    this.refill();
     this.callTime = time === null ? null : { time, pgc: this.pgc, cellN: this.cellN };
     try {
       const link = this.evalCommands([cmd]);
@@ -300,6 +306,7 @@ export class DvdVM {
   // 5 audio, 6 angle, 7 chapter. Returns null if the disc has no such menu.
   // `time` is how far into the current cell the title is, for resume().
   menuCall(menuId: number, time: number | null = null) {
+    this.refill();
     const fromTitle = this.domain === Domain.VTS;
     const domain = menuId === 2 ? Domain.VMGM : Domain.VTSM;
     if (!this.findMenu(domain, menuId)) return null;
@@ -337,15 +344,18 @@ export class DvdVM {
 
   jumpTitle(title: number) {
     if (title < 1 || title > this.disc.vmg.titles.length) return null;
+    this.refill();
     return this.run(this.linkTo('JumpTT', title));
   }
 
   nextProgram() {
     if (!this.pgc || this.pgN >= this.pgc.nrPrograms) return null;
+    this.refill();
     return this.run(this.linkTo('LinkNextPG'));
   }
 
   prevProgram() {
+    this.refill();
     if (!this.pgc || this.pgN <= 1) return this.pgc ? this.run(this.linkTo('LinkTopPG')) : null;
     return this.run(this.linkTo('LinkPrevPG'));
   }
@@ -353,14 +363,24 @@ export class DvdVM {
   // Leave a menu and go back to where the title was interrupted.
   resume() {
     if (!this.rsm) return null;
+    this.refill();
     return this.run(this.linkTo('LinkRSM'));
   }
 
   // Seek support: play cell `cellN` of the current PGC from `time` seconds in.
   jumpCell(cellN: number, time = 0) {
     if (!this.pgc || cellN < 1 || cellN > this.pgc.nrCells) return null;
+    this.refill();
     this.cellN = cellN;
     return this.run(this.playCell(time));
+  }
+
+  private refill() {
+    this.budget = MAX_COMMANDS;
+  }
+
+  private spend() {
+    if (this.budget-- <= 0) throw new Error('DVD VM: navigation command loop');
   }
 
   // ---- state helpers -------------------------------------------------------
@@ -508,22 +528,20 @@ export class DvdVM {
   playPGCPost(): Link | PlayThis {
     const link = this.evalCommands(this.pgc!.post);
     if (link) return link;
-    if (this.pgc!.nextPgcN) {
-      this.setPGCN(this.pgc!.nextPgcN);
-      return this.playPGC();
-    }
+    // A link, not a call: PGCs with nothing to play can chain in a circle.
+    if (this.pgc!.nextPgcN) return this.linkTo('LinkPGCN', this.pgc!.nextPgcN);
     return this.linkTo('Exit');
   }
 
   // Resolve a chain of links until the VM settles on a cell to play.
   run(start: Link | PlayThis): Step {
     let link: Link | PlayThis | Step = start;
-    for (let guard = 0; guard < MAX_COMMANDS; guard++) {
+    for (;;) {
+      this.spend();
       this.log(`link ${link.command} ${link.data1 ?? ''} ${link.data2 ?? ''} ${link.data3 ?? ''}`);
       link = this.processLink(link);
       if (link.type) return link;
     }
-    throw new Error('DVD VM: navigation command loop');
   }
 
   processLink(link: Link | PlayThis): Link | PlayThis | Step {
@@ -698,7 +716,8 @@ export class DvdVM {
   // Run a command list. Returns a link if one of the commands jumped.
   evalCommands(cmds: Uint8Array[]): Link | null {
     let i = 0;
-    for (let total = 0; i < cmds.length && total < MAX_COMMANDS; total++) {
+    while (i < cmds.length) {
+      this.spend();
       const res = this.evalCommand(cmds[i]);
       if (res.link) return res.link;
       if (res.line === 256) break;
