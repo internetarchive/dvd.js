@@ -1,11 +1,41 @@
+// Modified by the Internet Archive, 2026-12. See README.md.
 // Builders for minimal IFO images, so the tests need no disc.
 
-export function cmd(hex) {
-  return Uint8Array.from(hex.match(/../g), (b) => parseInt(b, 16));
+export function cmd(hex: string) {
+  return Uint8Array.from(hex.match(/../g)!, b => parseInt(b, 16));
+}
+
+export interface CellSpec {
+  time?: number;
+  first?: number;
+  last?: number;
+  still?: number;
+  vobId?: number;
+  cellId?: number;
+  blockMode?: number;
+}
+
+export interface PgcSpec {
+  cells?: CellSpec[];
+  pre?: string[];
+  post?: string[];
+  next?: number;
+  time?: number;
+}
+
+export interface SrpSpec {
+  entryId?: number;
+  bytes: Uint8Array;
 }
 
 // One PGC as raw bytes. cells: [{ time (BCD u32), first, last, still, vobId, cellId }]
-export function buildPGC({ cells = [], pre = [], post = [], next = 0, time = 0 } = {}) {
+export function buildPGC({
+  cells = [],
+  pre = [],
+  post = [],
+  next = 0,
+  time = 0,
+}: PgcSpec = {}) {
   const cmdOff = 0xec;
   const cmdLen = 8 + (pre.length + post.length) * 8;
   const pgmOff = cmdOff + cmdLen;
@@ -29,7 +59,10 @@ export function buildPGC({ cells = [], pre = [], post = [], next = 0, time = 0 }
   }
   cells.forEach((cell, i) => {
     const c = cellOff + i * 24;
-    dv.setUint8(c, ((cell.blockMode || 0) << 6) | ((cell.blockMode ? 1 : 0) << 4)); // an angle block
+    dv.setUint8(
+      c,
+      ((cell.blockMode || 0) << 6) | ((cell.blockMode ? 1 : 0) << 4),
+    ); // an angle block
     dv.setUint8(c + 2, cell.still || 0);
     dv.setUint32(c + 4, cell.time || 0);
     dv.setUint32(c + 8, cell.first || 0);
@@ -40,7 +73,7 @@ export function buildPGC({ cells = [], pre = [], post = [], next = 0, time = 0 }
   return u8;
 }
 
-function buildPGCIT(pgcs) {
+function buildPGCIT(pgcs: SrpSpec[]) {
   const head = 8 + pgcs.length * 8;
   const size = head + pgcs.reduce((n, p) => n + p.bytes.length, 0);
   const u8 = new Uint8Array(size);
@@ -57,7 +90,7 @@ function buildPGCIT(pgcs) {
   return u8;
 }
 
-function buildPGCIUT(pgcs) {
+function buildPGCIUT(pgcs: SrpSpec[]) {
   const it = buildPGCIT(pgcs);
   const u8 = new Uint8Array(16 + it.length);
   const dv = new DataView(u8.buffer);
@@ -68,11 +101,17 @@ function buildPGCIUT(pgcs) {
   return u8;
 }
 
-function assemble(magic, header, tables) {
+type Table = [field: number, bytes: Uint8Array];
+
+function assemble(
+  magic: string,
+  header: (dv: DataView, u8: Uint8Array) => void,
+  tables: Table[],
+) {
   const sectors = 1 + tables.length;
   const u8 = new Uint8Array(sectors * 2048 + 2048);
   const dv = new DataView(u8.buffer);
-  u8.set([...magic].map((c) => c.charCodeAt(0)));
+  u8.set([...magic].map(c => c.charCodeAt(0)));
   header(dv, u8);
   tables.forEach(([field, bytes], i) => {
     if (bytes.length > 2048) throw new Error('test table too large');
@@ -83,7 +122,17 @@ function assemble(magic, header, tables) {
 }
 
 // titles: [{ vtsN, vtsTtn }]; menus: [{ entryId, bytes }]
-export function buildVMG({ firstPlay, titles = [], menus = [], nrTitleSets = 1 }) {
+export function buildVMG({
+  firstPlay,
+  titles = [],
+  menus = [],
+  nrTitleSets = 1,
+}: {
+  firstPlay?: Uint8Array;
+  titles?: { vtsN: number; vtsTtn: number }[];
+  menus?: SrpSpec[];
+  nrTitleSets?: number;
+}) {
   const tt = new Uint8Array(8 + titles.length * 12);
   const tdv = new DataView(tt.buffer);
   tdv.setUint16(0, titles.length);
@@ -93,7 +142,7 @@ export function buildVMG({ firstPlay, titles = [], menus = [], nrTitleSets = 1 }
     tdv.setUint8(8 + i * 12 + 6, t.vtsN);
     tdv.setUint8(8 + i * 12 + 7, t.vtsTtn);
   });
-  const tables = [[0xc4, tt]];
+  const tables: Table[] = [[0xc4, tt]];
   if (menus.length) tables.push([0xc8, buildPGCIUT(menus)]);
   return assemble(
     'DVDVIDEO-VMG',
@@ -104,12 +153,18 @@ export function buildVMG({ firstPlay, titles = [], menus = [], nrTitleSets = 1 }
         u8.set(firstPlay, 0x400);
       }
     },
-    tables
+    tables,
   );
 }
 
 // pgcs: title PGCs [{ bytes }]; one title (and one part) per PGC
-export function buildVTS({ pgcs, menus = [] }) {
+export function buildVTS({
+  pgcs,
+  menus = [],
+}: {
+  pgcs: SrpSpec[];
+  menus?: SrpSpec[];
+}) {
   const ptt = new Uint8Array(8 + pgcs.length * 8);
   const pdv = new DataView(ptt.buffer);
   pdv.setUint16(0, pgcs.length);
@@ -120,7 +175,7 @@ export function buildVTS({ pgcs, menus = [] }) {
     pdv.setUint16(off, i + 1);
     pdv.setUint16(off + 2, 1);
   });
-  const tables = [
+  const tables: Table[] = [
     [0xc8, ptt],
     [0xcc, buildPGCIT(pgcs.map((p, i) => ({ entryId: 0x81 + i, ...p })))],
   ];

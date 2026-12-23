@@ -1,11 +1,44 @@
+// Modified by the Internet Archive, 2026-12. See README.md.
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { MenuScan } from '../src/disc.ts';
-import { SUBTITLE_MAGIC, VobScanner, decodeSpu, isNavPack, isSubpicturePack, paletteToRgb, parseSubtitles } from '../src/nav.ts';
+import {
+  SUBTITLE_MAGIC,
+  VobScanner,
+  decodeSpu,
+  isNavPack,
+  isSubpicturePack,
+  paletteToRgb,
+  parseSubtitles,
+} from '../src/nav.ts';
 
 const SECTOR = 2048;
 
-function navPack({ startPtm, endPtm, vobId, cellId, buttons = [] }) {
+interface ButtonSpec {
+  x1: number;
+  x2: number;
+  y1: number;
+  y2: number;
+  up: number;
+  down: number;
+  left: number;
+  right: number;
+  cmd: number[];
+}
+
+function navPack({
+  startPtm,
+  endPtm,
+  vobId,
+  cellId,
+  buttons = [],
+}: {
+  startPtm: number;
+  endPtm: number;
+  vobId: number;
+  cellId: number;
+  buttons?: ButtonSpec[];
+}) {
   const u8 = new Uint8Array(SECTOR);
   const dv = new DataView(u8.buffer);
   u8.set([0, 0, 1, 0xba], 0);
@@ -36,12 +69,19 @@ function navPack({ startPtm, endPtm, vobId, cellId, buttons = [] }) {
   return u8;
 }
 
-function pesPack(streamId, payload, substream = null) {
+function pesPack(
+  streamId: number,
+  payload: number[],
+  substream: number | null = null,
+) {
   const u8 = new Uint8Array(SECTOR);
   u8.set([0, 0, 1, 0xba], 0);
   const body = substream === null ? payload : [substream, ...payload];
   const len = 3 + body.length;
-  u8.set([0, 0, 1, streamId, len >> 8, len & 0xff, 0x81, 0x00, 0x00, ...body], 14);
+  u8.set(
+    [0, 0, 1, streamId, len >> 8, len & 0xff, 0x81, 0x00, 0x00, ...body],
+    14,
+  );
   return u8;
 }
 
@@ -50,12 +90,29 @@ function spuUnit() {
   const rle = [0x00, 0x01, 0x00, 0x02]; // "rest of line" in colour 1, then colour 2
   const ctrl = 4 + rle.length;
   const seq = [
-    0x00, 0x00, ctrl >> 8, ctrl & 0xff, // delay 0, next = self (last sequence)
+    0x00,
+    0x00,
+    ctrl >> 8,
+    ctrl & 0xff, // delay 0, next = self (last sequence)
     0x00, // forced display
-    0x03, 0x32, 0x10, // palette
-    0x04, 0xff, 0xf0, // alpha
-    0x05, 0x00, 0xa0, 0x0d, 0x01, 0x40, 0x15, // x 10..13, y 20..21
-    0x06, 0x00, 0x04, 0x00, 0x06, // field offsets
+    0x03,
+    0x32,
+    0x10, // palette
+    0x04,
+    0xff,
+    0xf0, // alpha
+    0x05,
+    0x00,
+    0xa0,
+    0x0d,
+    0x01,
+    0x40,
+    0x15, // x 10..13, y 20..21
+    0x06,
+    0x00,
+    0x04,
+    0x00,
+    0x06, // field offsets
     0xff,
   ];
   const size = ctrl + seq.length;
@@ -63,9 +120,25 @@ function spuUnit() {
 }
 
 test('VobScanner finds VOBUs, buttons and subpictures across chunk boundaries', () => {
-  const button = { x1: 100, x2: 200, y1: 50, y2: 90, up: 1, down: 2, left: 1, right: 1, cmd: [0x30, 2, 0, 0, 0, 1, 0, 0] };
+  const button = {
+    x1: 100,
+    x2: 200,
+    y1: 50,
+    y2: 90,
+    up: 1,
+    down: 2,
+    left: 1,
+    right: 1,
+    cmd: [0x30, 2, 0, 0, 0, 1, 0, 0],
+  };
   const packs = [
-    navPack({ startPtm: 1000, endPtm: 46000, vobId: 1, cellId: 1, buttons: [button] }),
+    navPack({
+      startPtm: 1000,
+      endPtm: 46000,
+      vobId: 1,
+      cellId: 1,
+      buttons: [button],
+    }),
     pesPack(0xe0, [1, 2, 3]),
     pesPack(0xbd, spuUnit(), 0x20),
     navPack({ startPtm: 46000, endPtm: 91000, vobId: 1, cellId: 2 }),
@@ -77,56 +150,115 @@ test('VobScanner finds VOBUs, buttons and subpictures across chunk boundaries', 
   assert.equal(isNavPack(all, SECTOR), false);
 
   const scanner = new VobScanner();
-  for (let off = 0; off < all.length; off += 1000) scanner.push(all.subarray(off, off + 1000));
+  for (let off = 0; off < all.length; off += 1000)
+    scanner.push(all.subarray(off, off + 1000));
   assert.equal(scanner.sectors, 5);
-  assert.deepEqual(scanner.vobus.map((v) => [v.sector, v.dsi.cellId, v.hasVideo, v.hasAudio]), [[0, 1, true, false], [3, 2, false, true]]);
+  assert.deepEqual(
+    scanner.vobus.map(v => [v.sector, v.dsi.cellId, v.hasVideo, v.hasAudio]),
+    [
+      [0, 1, true, false],
+      [3, 2, false, true],
+    ],
+  );
   const { hli } = scanner.vobus[0].pci;
   assert.equal(hli.buttons.length, 1);
   const b = hli.buttons[0];
-  assert.deepEqual([b.x1, b.x2, b.y1, b.y2, b.colorN, b.down], [100, 200, 50, 90, 1, 2]);
+  assert.deepEqual(
+    [b.x1, b.x2, b.y1, b.y2, b.colorN, b.down],
+    [100, 200, 50, 90, 1, 2],
+  );
   assert.deepEqual([...b.cmd], button.cmd);
   assert.equal(hli.colors[0].select, 0x123400f0);
 
   const units = scanner.spus.get(0x20);
-  assert.equal(units.length, 1);
-  assert.equal(units[0].vobu, 0);
-  const spu = decodeSpu(units[0].data);
-  assert.deepEqual([spu.x1, spu.x2, spu.y1, spu.y2, spu.forced], [10, 13, 20, 21, true]);
-  assert.deepEqual([...spu.pixels], [1, 1, 1, 1, 2, 2, 2, 2]);
+  assert.equal(units!.length, 1);
+  assert.equal(units![0].vobu, 0);
+  const spu = decodeSpu(units![0].data);
+  assert.deepEqual(
+    [spu.x1, spu.x2, spu.y1, spu.y2, spu.forced],
+    [10, 13, 20, 21, true],
+  );
+  assert.deepEqual([...spu.pixels!], [1, 1, 1, 1, 2, 2, 2, 2]);
   assert.deepEqual(spu.palette, [0, 1, 2, 3]);
   assert.deepEqual(spu.alpha, [0, 15, 15, 15]);
 });
 
 test('the NAV and subpicture packs alone scan to the same buttons and highlights', () => {
-  const button = { x1: 100, x2: 200, y1: 50, y2: 90, up: 1, down: 2, left: 1, right: 1, cmd: [0x30, 2, 0, 0, 0, 1, 0, 0] };
+  const button = {
+    x1: 100,
+    x2: 200,
+    y1: 50,
+    y2: 90,
+    up: 1,
+    down: 2,
+    left: 1,
+    right: 1,
+    cmd: [0x30, 2, 0, 0, 0, 1, 0, 0],
+  };
   const packs = [
-    navPack({ startPtm: 1000, endPtm: 46000, vobId: 1, cellId: 1, buttons: [button] }),
+    navPack({
+      startPtm: 1000,
+      endPtm: 46000,
+      vobId: 1,
+      cellId: 1,
+      buttons: [button],
+    }),
     pesPack(0xe0, [1, 2, 3]),
     pesPack(0xbd, [0x0b, 0x77], 0x80),
     pesPack(0xbd, spuUnit(), 0x20),
     navPack({ startPtm: 46000, endPtm: 91000, vobId: 1, cellId: 2 }),
     pesPack(0xe0, [4, 5, 6]),
   ];
-  assert.deepEqual(packs.map((p) => isSubpicturePack(p)), [false, false, false, true, false, false]);
-  const scan = (list) => {
+  assert.deepEqual(
+    packs.map(p => isSubpicturePack(p)),
+    [false, false, false, true, false, false],
+  );
+  const scan = (list: Uint8Array[]) => {
     const scanner = new VobScanner();
     for (const p of list) scanner.push(p);
     return {
-      vobus: scanner.vobus.map((v) => [v.dsi.vobId, v.dsi.cellId, v.pci.startPtm, v.pci.hli.buttons.length]),
-      spus: [...scanner.spus].map(([stream, units]) => [stream, units.map((u) => [u.vobu, [...u.data]])]),
+      vobus: scanner.vobus.map(v => [
+        v.dsi.vobId,
+        v.dsi.cellId,
+        v.pci.startPtm,
+        v.pci.hli.buttons.length,
+      ]),
+      spus: [...scanner.spus].map(([stream, units]) => [
+        stream,
+        units.map(u => [u.vobu, [...u.data]]),
+      ]),
     };
   };
-  assert.deepEqual(scan(packs.filter((p) => isNavPack(p) || isSubpicturePack(p))), scan(packs));
+  assert.deepEqual(
+    scan(packs.filter(p => isNavPack(p) || isSubpicturePack(p))),
+    scan(packs),
+  );
 });
 
 test('MenuScan picks the buttons by time and the highlight by stream, cell by cell', () => {
-  const button = { x1: 100, x2: 200, y1: 50, y2: 90, up: 1, down: 1, left: 1, right: 1, cmd: [0, 0, 0, 0, 0, 0, 0, 0] };
+  const button = {
+    x1: 100,
+    x2: 200,
+    y1: 50,
+    y2: 90,
+    up: 1,
+    down: 1,
+    left: 1,
+    right: 1,
+    cmd: [0, 0, 0, 0, 0, 0, 0, 0],
+  };
   const half = 45000; // 0.5 s VOBUs
   const packs = [
     navPack({ startPtm: 0, endPtm: half, vobId: 1, cellId: 1 }),
     pesPack(0xbd, spuUnit(), 0x20), // a subtitle in cell 1
     navPack({ startPtm: half, endPtm: 2 * half, vobId: 1, cellId: 2 }),
-    navPack({ startPtm: 2 * half, endPtm: 3 * half, vobId: 1, cellId: 2, buttons: [button] }),
+    navPack({
+      startPtm: 2 * half,
+      endPtm: 3 * half,
+      vobId: 1,
+      cellId: 2,
+      buttons: [button],
+    }),
     pesPack(0xbd, spuUnit(), 0x21), // the button picture, on the second stream
     navPack({ startPtm: 3 * half, endPtm: 4 * half, vobId: 1, cellId: 3 }),
   ];
@@ -136,22 +268,45 @@ test('MenuScan picks the buttons by time and the highlight by stream, cell by ce
   assert.deepEqual(scan.cellSpan('1:2'), { start: 0.5, end: 1.5 });
   assert.equal(scan.stateAt('1:2', 0.7), null); // no buttons yet
   // Stream 0x20 has nothing in this cell (its only unit belongs to cell 1).
-  assert.equal(scan.stateAt('1:2', 1.2).spu, null);
-  assert.equal(scan.stateAt('1:2', 1.2, 0x20).spu, null);
+  assert.equal(scan.stateAt('1:2', 1.2)!.spu, null);
+  assert.equal(scan.stateAt('1:2', 1.2, 0x20)!.spu, null);
   const state = scan.stateAt('1:2', 1.2, 0x21);
-  assert.equal(state.hli.buttons.length, 1);
-  assert.equal(state.spu.width, 4);
+  assert.equal(state!.hli.buttons.length, 1);
+  assert.equal(state!.spu!.width, 4);
   // past the end of the cell it stays on the cell's last VOBU
-  assert.equal(scan.stateAt('1:2', 99, 0x21).hli.buttons.length, 1);
+  assert.equal(scan.stateAt('1:2', 99, 0x21)!.hli.buttons.length, 1);
   assert.equal(scan.stateAt('1:3', 1.7, 0x21), null);
 });
 
 test('MenuScan finds no buttons in an interleaved (multi-angle) cell', () => {
-  const button = { x1: 100, x2: 200, y1: 50, y2: 90, up: 1, down: 1, left: 1, right: 1, cmd: [0, 0, 0, 0, 0, 0, 0, 0] };
+  const button = {
+    x1: 100,
+    x2: 200,
+    y1: 50,
+    y2: 90,
+    up: 1,
+    down: 1,
+    left: 1,
+    right: 1,
+    cmd: [0, 0, 0, 0, 0, 0, 0, 0],
+  };
   const scan = new MenuScan();
   // two angles, a piece of each in turn
-  for (const [vobId, startPtm] of [[1, 0], [2, 0], [1, 45000], [2, 45000]]) {
-    scan.push(navPack({ startPtm, endPtm: startPtm + 45000, vobId, cellId: 1, buttons: [button] }));
+  for (const [vobId, startPtm] of [
+    [1, 0],
+    [2, 0],
+    [1, 45000],
+    [2, 45000],
+  ] as const) {
+    scan.push(
+      navPack({
+        startPtm,
+        endPtm: startPtm + 45000,
+        vobId,
+        cellId: 1,
+        buttons: [button],
+      }),
+    );
   }
   scan.complete = true;
   assert.equal(scan.stateAt('1:1', 0.2), null);
@@ -164,7 +319,7 @@ test('paletteToRgb converts video-range YCrCb', () => {
 });
 
 test('parseSubtitles groups a sidecar file by stream, in time order', () => {
-  const unit = (stream, ms, bytes) => {
+  const unit = (stream: number, ms: number, bytes: number[]) => {
     const head = new Uint8Array(7);
     const dv = new DataView(head.buffer);
     dv.setUint8(0, stream);
@@ -172,10 +327,27 @@ test('parseSubtitles groups a sidecar file by stream, in time order', () => {
     dv.setUint16(5, bytes.length);
     return [...head, ...bytes];
   };
-  const file = Uint8Array.from([...SUBTITLE_MAGIC].map((c) => c.charCodeAt(0)).concat(unit(0x20, 2500, [1, 2, 3]), unit(0x21, 100, [9]), unit(0x20, 1000, [4, 5])));
+  const file = Uint8Array.from(
+    [...SUBTITLE_MAGIC]
+      .map(c => c.charCodeAt(0))
+      .concat(
+        unit(0x20, 2500, [1, 2, 3]),
+        unit(0x21, 100, [9]),
+        unit(0x20, 1000, [4, 5]),
+      ),
+  );
   const streams = parseSubtitles(file);
   assert.deepEqual([...streams.keys()], [0x20, 0x21]);
-  assert.deepEqual(streams.get(0x20).map((u) => [u.time, [...u.data]]), [[1, [4, 5]], [2.5, [1, 2, 3]]]);
-  assert.deepEqual(streams.get(0x21).map((u) => [u.time, [...u.data]]), [[0.1, [9]]]);
+  assert.deepEqual(
+    streams.get(0x20)!.map(u => [u.time, [...u.data]]),
+    [
+      [1, [4, 5]],
+      [2.5, [1, 2, 3]],
+    ],
+  );
+  assert.deepEqual(
+    streams.get(0x21)!.map(u => [u.time, [...u.data]]),
+    [[0.1, [9]]],
+  );
   assert.throws(() => parseSubtitles(new Uint8Array(16)), /subtitle file/);
 });
