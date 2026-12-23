@@ -4,8 +4,7 @@
 
 export const SECTOR = 2048;
 
-export type AudioFormat =
-  'ac3' | 'unknown' | 'mpeg1' | 'mpeg2ext' | 'lpcm' | 'dts' | 'sdds';
+export type AudioFormat = 'ac3' | 'unknown' | 'mpeg1' | 'mpeg2ext' | 'lpcm' | 'dts' | 'sdds';
 
 export interface VideoAttr {
   mpegVersion: number;
@@ -188,22 +187,9 @@ function parseAudioAttr(dv: DataView, off: number): AudioAttr {
   const b0 = dv.getUint8(off);
   const b1 = dv.getUint8(off + 1);
   const hasLang = (b0 >> 2) & 3;
-  const lang = hasLang
-    ? String.fromCharCode(dv.getUint8(off + 2), dv.getUint8(off + 3))
-    : '';
+  const lang = hasLang ? String.fromCharCode(dv.getUint8(off + 2), dv.getUint8(off + 3)) : '';
   return {
-    format: (
-      [
-        'ac3',
-        'unknown',
-        'mpeg1',
-        'mpeg2ext',
-        'lpcm',
-        'unknown',
-        'dts',
-        'sdds',
-      ] as const
-    )[(b0 >> 5) & 7],
+    format: (['ac3', 'unknown', 'mpeg1', 'mpeg2ext', 'lpcm', 'unknown', 'dts', 'sdds'] as const)[(b0 >> 5) & 7],
     lang,
     channels: (b1 & 7) + 1,
     codeExtension: dv.getUint8(off + 5),
@@ -220,33 +206,20 @@ const AUDIO_STREAM_BASE: Partial<Record<AudioFormat, number>> = {
 
 // Stream id of an audio track in the VOB: the base for its format plus the
 // stream number from the PGC's audio control word.
-export function audioStreamId(
-  attr: Pick<AudioAttr, 'format'>,
-  control: number,
-) {
+export function audioStreamId(attr: Pick<AudioAttr, 'format'>, control: number) {
   return (AUDIO_STREAM_BASE[attr.format] ?? 0x80) + ((control >> 8) & 7);
 }
 
 function parseSubpAttr(dv: DataView, off: number): SubpAttr {
   const b0 = dv.getUint8(off);
-  const lang =
-    b0 & 3
-      ? String.fromCharCode(dv.getUint8(off + 2), dv.getUint8(off + 3))
-      : '';
+  const lang = b0 & 3 ? String.fromCharCode(dv.getUint8(off + 2), dv.getUint8(off + 3)) : '';
   return { lang, codeExtension: dv.getUint8(off + 5) };
 }
 
 function parseCommands(dv: DataView, off: number, count: number) {
   const cmds: Uint8Array[] = [];
   for (let i = 0; i < count; i++) {
-    cmds.push(
-      new Uint8Array(
-        dv.buffer.slice(
-          dv.byteOffset + off + i * 8,
-          dv.byteOffset + off + i * 8 + 8,
-        ),
-      ),
-    );
+    cmds.push(new Uint8Array(dv.buffer.slice(dv.byteOffset + off + i * 8, dv.byteOffset + off + i * 8 + 8)));
   }
   return cmds;
 }
@@ -274,10 +247,8 @@ export function parsePGC(dv: DataView, off: number): PGC {
     cells: [],
     cellPositions: [],
   };
-  for (let i = 0; i < 8; i++)
-    pgc.audioControl.push(dv.getUint16(off + 0x0c + i * 2));
-  for (let i = 0; i < 32; i++)
-    pgc.subpControl.push(dv.getUint32(off + 0x1c + i * 4));
+  for (let i = 0; i < 8; i++) pgc.audioControl.push(dv.getUint16(off + 0x0c + i * 2));
+  for (let i = 0; i < 32; i++) pgc.subpControl.push(dv.getUint32(off + 0x1c + i * 4));
   for (let i = 0; i < 16; i++) {
     const p = off + 0xa4 + i * 4;
     pgc.palette.push({
@@ -300,8 +271,7 @@ export function parsePGC(dv: DataView, off: number): PGC {
     pgc.cellCmds = parseCommands(dv, c + 8 + (nPre + nPost) * 8, nCell);
   }
   if (pgmOff) {
-    for (let i = 0; i < nrPrograms; i++)
-      pgc.programMap.push(dv.getUint8(off + pgmOff + i));
+    for (let i = 0; i < nrPrograms; i++) pgc.programMap.push(dv.getUint8(off + pgmOff + i));
   }
   if (cellOff) {
     for (let i = 0; i < nrCells; i++) {
@@ -443,11 +413,7 @@ function parseMenuAttrs(dv: DataView, base: number): MenuAttrs {
 // table(sectorField, parser): parse the table at the sector stored in the
 // header, or return `empty` when the disc doesn't have that table.
 function tableReader(dv: DataView) {
-  return <T>(
-    field: number,
-    parser: (dv: DataView, off: number) => T,
-    empty: NoInfer<T>,
-  ): T => {
+  return <T>(field: number, parser: (dv: DataView, off: number) => T, empty: NoInfer<T>): T => {
     const sector = dv.getUint32(field);
     if (!sector || sector * SECTOR >= dv.byteLength) return empty;
     return parser(dv, sector * SECTOR);
@@ -455,8 +421,7 @@ function tableReader(dv: DataView) {
 }
 
 export function parseVMG(u8: Uint8Array): VMG {
-  if (ascii(u8, 0, 12) !== 'DVDVIDEO-VMG')
-    throw new Error('Not a VIDEO_TS.IFO (bad magic)');
+  if (ascii(u8, 0, 12) !== 'DVDVIDEO-VMG') throw new Error('Not a VIDEO_TS.IFO (bad magic)');
   const dv = view(u8);
   const table = tableReader(dv);
   const fpOff = dv.getUint32(0x84);
@@ -475,18 +440,15 @@ export function parseVMG(u8: Uint8Array): VMG {
 }
 
 export function parseVTS(u8: Uint8Array): VTS {
-  if (ascii(u8, 0, 12) !== 'DVDVIDEO-VTS')
-    throw new Error('Not a VTS_xx_0.IFO (bad magic)');
+  if (ascii(u8, 0, 12) !== 'DVDVIDEO-VTS') throw new Error('Not a VTS_xx_0.IFO (bad magic)');
   const dv = view(u8);
   const table = tableReader(dv);
   const nAudio = dv.getUint8(0x203);
   const nSubp = dv.getUint8(0x255);
   const audio: AudioAttr[] = [];
   const subp: SubpAttr[] = [];
-  for (let i = 0; i < Math.min(nAudio, 8); i++)
-    audio.push(parseAudioAttr(dv, 0x204 + i * 8));
-  for (let i = 0; i < Math.min(nSubp, 32); i++)
-    subp.push(parseSubpAttr(dv, 0x256 + i * 6));
+  for (let i = 0; i < Math.min(nAudio, 8); i++) audio.push(parseAudioAttr(dv, 0x204 + i * 8));
+  for (let i = 0; i < Math.min(nSubp, 32); i++) subp.push(parseSubpAttr(dv, 0x256 + i * 6));
   return {
     type: 'VTS',
     menuVobSector: dv.getUint32(0xc0),

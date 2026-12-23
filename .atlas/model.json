@@ -12,7 +12,7 @@
         { "id": "vm", "name": "Virtual machine", "summary": "Runs disc commands and picks the next cell", "paths": ["src/vm.ts"] },
         { "id": "timeline", "name": "Disc timeline", "summary": "Places every cell on the mp4 timeline", "paths": ["src/disc.ts"] },
         { "id": "formats", "name": "Disc formats", "summary": "Reads IFO files, NAV packs and subpictures", "paths": ["src/ifo.ts", "src/nav.ts"] },
-        { "id": "source", "name": "Disc source", "summary": "Finds and fetches the disc's files", "paths": ["src/archive.ts"] }
+        { "id": "source", "name": "Disc source", "summary": "Finds and fetches the disc's files", "paths": ["src/archive.ts", "src/archive-types.ts"] }
       ]},
       { "id": "tools", "kind": "container", "name": "Tools", "summary": "Prepare a disc and serve it locally", "children": [
         { "id": "derive", "name": "Make derivatives", "summary": "Builds one mp4 per VOB, in Node or Python", "paths": ["tools/make-derivatives.mjs", "tools/make_derivatives.py"] },

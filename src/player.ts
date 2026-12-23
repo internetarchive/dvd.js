@@ -74,11 +74,7 @@ const AUDIO_WAIT = 3; // let the video catch up when the audio is ahead by less 
 const AUDIO_LEAD_MAX = 2; // most a seek of the audio track aims ahead of the video
 const SUBTITLE_MAX = 20; // seconds a subtitle with no end time stays up
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string | null,
-  text?: string,
-) {
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string | null, text?: string) {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text) node.textContent = text;
@@ -145,11 +141,7 @@ export class DvdPlayer {
   declare scratch?: HTMLCanvasElement;
 
   // source: an ArchiveSource or UrlSource (see archive.ts)
-  static async create(
-    container: HTMLElement,
-    source: DiscSource,
-    options: DvdPlayerOptions = {},
-  ) {
+  static async create(container: HTMLElement, source: DiscSource, options: DvdPlayerOptions = {}) {
     const player = new DvdPlayer(container, options);
     player.message('Loading disc…');
     try {
@@ -160,10 +152,7 @@ export class DvdPlayer {
     return player;
   }
 
-  constructor(
-    container: HTMLElement,
-    { debug = false }: DvdPlayerOptions = {},
-  ) {
+  constructor(container: HTMLElement, { debug = false }: DvdPlayerOptions = {}) {
     this.debug = debug;
     this.disc = null!;
     this.vm = null!;
@@ -223,11 +212,7 @@ export class DvdPlayer {
     this.alt.preload = 'auto';
     this.alt.addEventListener('error', () => this.audioFailed());
     this.alt.addEventListener('seeked', () => {
-      if (this.altSeekAt)
-        this.altLead = Math.min(
-          AUDIO_LEAD_MAX,
-          (performance.now() - this.altSeekAt) / 1000,
-        );
+      if (this.altSeekAt) this.altLead = Math.min(AUDIO_LEAD_MAX, (performance.now() - this.altSeekAt) / 1000);
       this.altSeekAt = 0;
     });
     this.stage.append(this.canvas, this.note, this.banner, this.alt);
@@ -279,9 +264,7 @@ export class DvdPlayer {
     ui.audio = menuButton('Audio', 'Audio track');
     ui.subs = menuButton('Subtitles', 'Subtitles');
     ui.angle = menuButton('Angle', 'Camera angle');
-    ui.mute = button('🔊︎', 'Mute', () =>
-      this.setVolume(this.volume, !this.muted),
-    );
+    ui.mute = button('🔊︎', 'Mute', () => this.setVolume(this.volume, !this.muted));
     ui.volume = el('input', 'dvd-volume');
     ui.volume.type = 'range';
     ui.volume.min = '0';
@@ -289,9 +272,7 @@ export class DvdPlayer {
     ui.volume.step = '0.05';
     ui.volume.value = '1';
     ui.volume.setAttribute('aria-label', 'Volume');
-    ui.volume.addEventListener('input', () =>
-      this.setVolume(Number(ui.volume.value), false),
-    );
+    ui.volume.addEventListener('input', () => this.setVolume(Number(ui.volume.value), false));
     ui.full = button('⛶', 'Full screen', () => this.toggleFullscreen());
     this.controls = el('div', 'dvd-controls');
     this.controls.append(
@@ -318,16 +299,11 @@ export class DvdPlayer {
     this.canvas.addEventListener('click', e => this.pointer(e, true));
     this.root.addEventListener('keydown', e => this.key(e));
     document.addEventListener('click', e => {
-      if (!(e.target instanceof Element && e.target.closest('.dvd-menu')))
-        this.closePopups();
+      if (!(e.target instanceof Element && e.target.closest('.dvd-menu'))) this.closePopups();
     });
   }
 
-  message(
-    text: string | null,
-    action: string | null = null,
-    onAction: (() => void) | null = null,
-  ) {
+  message(text: string | null, action: string | null = null, onAction: (() => void) | null = null) {
     this.banner.hidden = !text;
     this.bannerText.textContent = text || '';
     this.bannerButton.hidden = !action;
@@ -396,9 +372,7 @@ export class DvdPlayer {
     for (let empty = 0; step; empty++) {
       if (step.type === 'stop') {
         this.halt();
-        this.message('The disc has stopped.', '▶︎ Play again', () =>
-          this.start(),
-        );
+        this.message('The disc has stopped.', '▶︎ Play again', () => this.start());
         return;
       }
       const cell = step as CellStep;
@@ -415,15 +389,11 @@ export class DvdPlayer {
         step = this.vm.cellEnded();
       } else if (!this.skippedMenus) {
         this.skippedMenus = true;
-        this.notice(
-          'No streaming video was found for this disc’s menus, so the first title is playing.',
-        );
+        this.notice('No streaming video was found for this disc’s menus, so the first title is playing.');
         step = this.vm.jumpTitle(1);
         empty = 0;
       } else {
-        throw new Error(
-          'This item has no streaming mp4s for the disc’s video (expected files like VTS_01_1.mp4).',
-        );
+        throw new Error('This item has no streaming mp4s for the disc’s video (expected files like VTS_01_1.mp4).');
       }
     }
   }
@@ -431,26 +401,17 @@ export class DvdPlayer {
   // ---- cells -----------------------------------------------------------------
 
   playCell(step: CellStep, set: VobSet, segments: Segment[]) {
-    this.log(
-      `cell ${step.domain} vts ${step.vtsN} pgc ${step.pgcN} cell ${step.cellN}`,
-      segments,
-    );
+    this.log(`cell ${step.domain} vts ${step.vtsN} pgc ${step.pgcN} cell ${step.cellN}`, segments);
     this.step = step;
     this.set = set;
     this.segments = segments;
     this.flash = null;
     this.canvas.height = set.video.format === 'PAL' ? 576 : 480;
-    this.stage.style.setProperty(
-      '--dvd-aspect',
-      set.video.aspect === '16:9' ? '16 / 9' : '4 / 3',
-    );
+    this.stage.style.setProperty('--dvd-aspect', set.video.aspect === '16:9' ? '16 / 9' : '4 / 3');
     this.drawn = null;
     let offset = step.resumeTime || 0;
     let index = 0;
-    while (
-      index + 1 < segments.length &&
-      offset >= segments[index].to - segments[index].from
-    ) {
+    while (index + 1 < segments.length && offset >= segments[index].to - segments[index].from) {
       offset -= segments[index].to - segments[index].from;
       index++;
     }
@@ -463,10 +424,7 @@ export class DvdPlayer {
     const video = this.videoFor(seg.file);
     const target = seg.from + offset;
     const carryOn =
-      video === this.video &&
-      !video.paused &&
-      !video.seeking &&
-      Math.abs(video.currentTime - target) < SEAMLESS;
+      video === this.video && !video.paused && !video.seeking && Math.abs(video.currentTime - target) < SEAMLESS;
     if (!carryOn) video.currentTime = target;
     this.show(video);
     this.applyTracks();
@@ -502,8 +460,7 @@ export class DvdPlayer {
       video.addEventListener('seeked', ready);
       video.addEventListener('canplay', ready);
       video.addEventListener('error', () => {
-        if (video!.getAttribute('src'))
-          this.fail(new Error(`Could not play ${file.url}`));
+        if (video!.getAttribute('src')) this.fail(new Error(`Could not play ${file.url}`));
       });
       this.stage.insertBefore(video, this.canvas);
     }
@@ -528,8 +485,7 @@ export class DvdPlayer {
     }
     if (this.video) this.video.pause();
     this.incoming = video;
-    if (!this.video || (video.readyState >= 2 && !video.seeking))
-      this.arrived(video);
+    if (!this.video || (video.readyState >= 2 && !video.seeking)) this.arrived(video);
   }
 
   arrived(video: HTMLVideoElement) {
@@ -549,12 +505,8 @@ export class DvdPlayer {
   cellTime() {
     const seg = this.segments[this.segment];
     if (!seg || !this.current) return 0;
-    let time = Math.max(
-      0,
-      Math.min(this.current.currentTime, seg.to) - seg.from,
-    );
-    for (let i = 0; i < this.segment; i++)
-      time += this.segments[i].to - this.segments[i].from;
+    let time = Math.max(0, Math.min(this.current.currentTime, seg.to) - seg.from);
+    for (let i = 0; i < this.segment; i++) time += this.segments[i].to - this.segments[i].from;
     return time;
   }
 
@@ -565,11 +517,7 @@ export class DvdPlayer {
     if (!seg || !video || this.still || video.seeking) return;
     const last = this.segment + 1 === this.segments.length;
     const stillTime = last ? this.stillTime() : 0;
-    if (
-      !video.ended &&
-      video.currentTime < seg.to - (stillTime ? STILL_EPSILON : END_EPSILON)
-    )
-      return;
+    if (!video.ended && video.currentTime < seg.to - (stillTime ? STILL_EPSILON : END_EPSILON)) return;
     if (!last) {
       this.playSegment(this.segment + 1);
     } else if (stillTime) {
@@ -625,22 +573,14 @@ export class DvdPlayer {
   timeline(): Timeline {
     const { pgc, cellN } = this.step!;
     const made = this.timelineFor;
-    if (
-      made &&
-      made.pgc === pgc &&
-      made.cellN === cellN &&
-      made.angle === this.vm.angle
-    )
-      return made.timeline;
+    if (made && made.pgc === pgc && made.cellN === cellN && made.angle === this.vm.angle) return made.timeline;
     const starts: number[] = [];
     let total = 0;
     const playing = this.vm.angleCells(cellN) || [];
     pgc.cells.forEach((cell, i) => {
       const block = this.vm.angleCells(i + 1);
       // the angle on screen in the scene being played, the chosen one elsewhere
-      const shown =
-        !block ||
-        (playing.includes(i + 1) ? cellN : this.vm.angleCell(i + 1)) === i + 1;
+      const shown = !block || (playing.includes(i + 1) ? cellN : this.vm.angleCell(i + 1)) === i + 1;
       starts.push(block ? (starts[block[0] - 1] ?? total) : total);
       if (shown) total += cell.playbackTime;
     });
@@ -657,9 +597,7 @@ export class DvdPlayer {
   // { cells, n }, or null outside such a scene.
   angles() {
     const cells = this.inTitle ? this.vm.angleCells(this.step!.cellN) : null;
-    return cells && cells.length > 1
-      ? { cells, n: cells.indexOf(this.step!.cellN) + 1 }
-      : null;
+    return cells && cells.length > 1 ? { cells, n: cells.indexOf(this.step!.cellN) + 1 } : null;
   }
 
   position() {
@@ -678,8 +616,7 @@ export class DvdPlayer {
 
   next() {
     if (!this.inTitle) return;
-    this.go(() => this.vm.nextProgram()) ||
-      this.go(() => this.vm.jumpTitle(this.vm.title + 1));
+    this.go(() => this.vm.nextProgram()) || this.go(() => this.vm.jumpTitle(this.vm.title + 1));
   }
 
   previous() {
@@ -698,9 +635,7 @@ export class DvdPlayer {
     } catch {
       // no title set to have a root menu
     }
-    const found =
-      this.go(() => this.vm.menuCall(3, time)) ||
-      (!stay && this.go(() => this.vm.menuCall(2, time)));
+    const found = this.go(() => this.vm.menuCall(3, time)) || (!stay && this.go(() => this.vm.menuCall(2, time)));
     if (!found && !this.vm.inMenu) this.notice('This disc has no menu.');
   }
 
@@ -724,19 +659,14 @@ export class DvdPlayer {
   // Work out which audio and subtitles go with the piece of video now playing.
   applyTracks() {
     const seg = this.segments[this.segment];
-    this.tracks =
-      this.inTitle && seg
-        ? this.disc.tracks(this.step!, seg.file)
-        : { audio: [], subs: [] };
+    this.tracks = this.inTitle && seg ? this.disc.tracks(this.step!, seg.file) : { audio: [], subs: [] };
     const { audio, subs } = this.tracks;
     for (const track of audio) {
       if (track.url && this.failedAudio.has(track.url)) track.available = false;
     }
     // What the disc or the viewer chose, else the first one there is a file for.
     this.audioTrack =
-      audio.find(t => t.n === this.vm.audioTrack && t.available) ||
-      audio.find(t => t.available) ||
-      null;
+      audio.find(t => t.n === this.vm.audioTrack && t.available) || audio.find(t => t.available) || null;
     const url = (this.audioTrack && this.audioTrack.url) || null;
     if (url !== this.altUrl) {
       this.altUrl = url;
@@ -746,17 +676,12 @@ export class DvdPlayer {
       else this.alt.removeAttribute('src');
       this.alt.load();
     }
-    this.subTrack =
-      subs.find(t => t.n === this.vm.subtitleTrack && t.available) || null;
+    this.subTrack = subs.find(t => t.n === this.vm.subtitleTrack && t.available) || null;
     // With subtitles off a player still shows the subtitles a disc forces on
     // (signs, foreign dialogue), from the stream that would otherwise be shown.
-    const fallback =
-      subs.find(t => t.n === this.vm.subtitleStream && t.available) ||
-      subs.find(t => t.available);
+    const fallback = subs.find(t => t.n === this.vm.subtitleStream && t.available) || subs.find(t => t.available);
     const shown = this.subTrack || fallback;
-    this.subStream = shown
-      ? { id: shown.id, forcedOnly: !this.subTrack }
-      : null;
+    this.subStream = shown ? { id: shown.id, forcedOnly: !this.subTrack } : null;
     // Buttons over a title are highlighted on the subpicture stream the disc
     // has selected, whether or not there is a subtitle file for it.
     const selected = subs.find(t => t.n === this.vm.subtitleStream) || subs[0];
@@ -767,11 +692,7 @@ export class DvdPlayer {
       const { file } = seg!;
       const stream = this.subStream;
       file.subs ??= fetch(file.extras!.subsUrl!)
-        .then(res =>
-          res.ok
-            ? res.arrayBuffer()
-            : Promise.reject(new Error(`${res.status} for ${res.url}`)),
-        )
+        .then(res => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`${res.status} for ${res.url}`))))
         .then(buf => parseSubtitles(new Uint8Array(buf)))
         .catch(err => {
           console.warn('dvd.js: could not load subtitles:', err);
@@ -779,8 +700,7 @@ export class DvdPlayer {
         });
       file.subs.then(streams => {
         const now = this.segments[this.segment];
-        if (now && now.file === file && this.subStream === stream)
-          this.subs = streams.get(stream.id) || [];
+        if (now && now.file === file && this.subStream === stream) this.subs = streams.get(stream.id) || [];
       });
     }
     this.fillPickers();
@@ -805,18 +725,10 @@ export class DvdPlayer {
     if (key === this.menus) return;
     this.menus = key;
     this.closePopups();
-    const fill = <V>(
-      menu: PopupMenu,
-      options: Choice<V>[],
-      onPick: (value: V) => void,
-    ) => {
+    const fill = <V>(menu: PopupMenu, options: Choice<V>[], onPick: (value: V) => void) => {
       menu.list.replaceChildren(
         ...options.map(([value, label, available, chosen]) => {
-          const item = el(
-            'button',
-            null,
-            available ? label : `${label} (not available)`,
-          );
+          const item = el('button', null, available ? label : `${label} (not available)`);
           item.type = 'button';
           item.setAttribute('role', 'menuitemradio');
           item.setAttribute('aria-checked', String(!!chosen));
@@ -832,35 +744,20 @@ export class DvdPlayer {
     };
     fill(
       this.ui.audio,
-      audio.map((t): Choice<number> => [
-        t.n,
-        t.label,
-        t.available,
-        t === this.audioTrack,
-      ]),
+      audio.map((t): Choice<number> => [t.n, t.label, t.available, t === this.audioTrack]),
       n => this.setAudioTrack(n),
     );
     fill<number | null>(
       this.ui.subs,
       [
         [null, 'Off', true, !this.subTrack],
-        ...subs.map((t): Choice<number> => [
-          t.n,
-          t.label,
-          t.available,
-          t === this.subTrack,
-        ]),
+        ...subs.map((t): Choice<number> => [t.n, t.label, t.available, t === this.subTrack]),
       ],
       n => this.setSubtitleTrack(n),
     );
     fill(
       this.ui.angle,
-      angles.map((_, i): Choice<number> => [
-        i + 1,
-        `Angle ${i + 1}`,
-        true,
-        i + 1 === angle,
-      ]),
+      angles.map((_, i): Choice<number> => [i + 1, `Angle ${i + 1}`, true, i + 1 === angle]),
       n => this.setAngle(n),
     );
     this.ui.angle.wrap.hidden = !scene;
@@ -878,9 +775,8 @@ export class DvdPlayer {
     menu.list.hidden = false;
     menu.button.setAttribute('aria-expanded', 'true');
     const item =
-      menu.list.querySelector<HTMLElement>(
-        '[aria-checked="true"]:not(:disabled)',
-      ) || menu.list.querySelector<HTMLElement>('button:not(:disabled)');
+      menu.list.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)') ||
+      menu.list.querySelector<HTMLElement>('button:not(:disabled)');
     if (item) item.focus();
   }
 
@@ -893,21 +789,13 @@ export class DvdPlayer {
 
   // Arrow keys and Escape inside an open list.
   popupKey(event: KeyboardEvent, list: Element) {
-    const items = [
-      ...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
-    ];
+    const items = [...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
     const at = items.indexOf(document.activeElement as HTMLButtonElement);
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      const next =
-        items[
-          (at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) %
-            items.length
-        ];
+      const next = items[(at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length];
       if (next) next.focus();
     } else if (event.key === 'Escape') {
-      const menu = [this.ui.audio, this.ui.subs, this.ui.angle].find(
-        m => m.list === list,
-      );
+      const menu = [this.ui.audio, this.ui.subs, this.ui.angle].find(m => m.list === list);
       this.closePopups();
       menu!.button.focus();
     } else {
@@ -931,10 +819,7 @@ export class DvdPlayer {
     const scene = this.angles();
     if (!scene || n < 1 || n > scene.cells.length || n === scene.n) return;
     const cellN = scene.cells[n - 1];
-    if (
-      !this.disc.segments(this.set!, this.step!.pgc.cellPositions[cellN - 1])
-        .length
-    ) {
+    if (!this.disc.segments(this.set!, this.step!.pgc.cellPositions[cellN - 1]).length) {
       this.notice(`Angle ${n} has no video.`);
       return;
     }
@@ -955,9 +840,7 @@ export class DvdPlayer {
     const list = tracks.filter(t => t.available);
     if (kind === 'audio') {
       if (list.length < 2) return;
-      this.setAudioTrack(
-        list[(list.indexOf(this.audioTrack!) + 1) % list.length].n,
-      );
+      this.setAudioTrack(list[(list.indexOf(this.audioTrack!) + 1) % list.length].n);
     } else if (list.length) {
       const next = list[list.indexOf(this.subTrack!) + 1];
       this.setSubtitleTrack(next ? next.n : null);
@@ -972,9 +855,7 @@ export class DvdPlayer {
     this.failedAudio.add(url);
     const name = this.audioTrack ? this.audioTrack.label : 'That audio track';
     this.applyTracks();
-    this.notice(
-      `${name} could not be played${this.audioTrack ? `, so this is ${this.audioTrack.label}` : ''}.`,
-    );
+    this.notice(`${name} could not be played${this.audioTrack ? `, so this is ${this.audioTrack.label}` : ''}.`);
   }
 
   // Keep the separate audio track in step with the video.
@@ -985,8 +866,7 @@ export class DvdPlayer {
     const playing = !video.paused && !video.seeking && video.readyState >= 3;
     const ahead = alt.currentTime - video.currentTime;
     // A little ahead: wait for the video instead of seeking again.
-    const waiting =
-      playing && !alt.seeking && ahead > AUDIO_DRIFT && ahead < AUDIO_WAIT;
+    const waiting = playing && !alt.seeking && ahead > AUDIO_DRIFT && ahead < AUDIO_WAIT;
     if (!alt.seeking && !waiting && Math.abs(ahead) > AUDIO_DRIFT) {
       // Aim ahead by as long as the last seek took, so that it lands in step.
       this.altSeekAt = performance.now();
@@ -1002,8 +882,7 @@ export class DvdPlayer {
 
   // The subtitle to show now, or null.
   subtitleAt() {
-    if (!this.subs || !this.subStream || !this.video || this.incoming)
-      return null;
+    if (!this.subs || !this.subStream || !this.video || this.incoming) return null;
     const time = this.video.currentTime;
     let found = -1;
     for (let lo = 0, hi = this.subs.length - 1; lo <= hi;) {
@@ -1021,9 +900,7 @@ export class DvdPlayer {
     const { spu } = unit;
     if (!spu.pixels || (this.subStream.forcedOnly && !spu.forced)) return null;
     const start = unit.time + spu.startDelay / 90000;
-    const stop =
-      unit.time +
-      (spu.stopDelay === null ? SUBTITLE_MAX : spu.stopDelay / 90000);
+    const stop = unit.time + (spu.stopDelay === null ? SUBTITLE_MAX : spu.stopDelay / 90000);
     return time >= start && time < stop ? unit : null;
   }
 
@@ -1074,16 +951,8 @@ export class DvdPlayer {
     const position = this.position();
     set(ui.seek, 'max', String(total));
     if (!this.seeking) set(ui.seek, 'value', String(position));
-    set(
-      ui.time,
-      'textContent',
-      `${clock(this.seeking ? Number(ui.seek.value) : position)} / ${clock(total)}`,
-    );
-    set(
-      ui.where,
-      'textContent',
-      `Title ${this.vm.title} · Chapter ${this.step!.pgN}`,
-    );
+    set(ui.time, 'textContent', `${clock(this.seeking ? Number(ui.seek.value) : position)} / ${clock(total)}`);
+    set(ui.where, 'textContent', `Title ${this.vm.title} · Chapter ${this.step!.pgN}`);
   }
 
   // ---- buttons ---------------------------------------------------------------
@@ -1131,16 +1000,8 @@ export class DvdPlayer {
       // Nothing visible to highlight with: outline the button instead. (Not
       // over a title, where a button may be meant to stay unseen.)
       ctx.lineWidth = 3;
-      ctx.strokeStyle =
-        mode === 'action'
-          ? 'rgba(255, 255, 255, 0.95)'
-          : 'rgba(255, 221, 0, 0.9)';
-      ctx.strokeRect(
-        button.x1 + 1.5,
-        button.y1 + 1.5,
-        button.x2 - button.x1 - 3,
-        button.y2 - button.y1 - 3,
-      );
+      ctx.strokeStyle = mode === 'action' ? 'rgba(255, 255, 255, 0.95)' : 'rgba(255, 221, 0, 0.9)';
+      ctx.strokeRect(button.x1 + 1.5, button.y1 + 1.5, button.x2 - button.x1 - 3, button.y2 - button.y1 - 3);
     }
   }
 
@@ -1156,17 +1017,13 @@ export class DvdPlayer {
     const palette = this.step!.pgc.palette;
     const rgba = [0, 1, 2, 3].map(v => {
       const alpha = (coli >> (4 * v)) & 0xf;
-      return [
-        ...paletteToRgb(palette[(coli >> (16 + 4 * v)) & 0xf]),
-        Math.round((alpha * 255) / 15),
-      ];
+      return [...paletteToRgb(palette[(coli >> (16 + 4 * v)) & 0xf]), Math.round((alpha * 255) / 15)];
     });
     const image = this.ctx.createImageData(x2 - x1 + 1, y2 - y1 + 1);
     let visible = false;
     for (let y = y1; y <= y2; y++) {
       for (let x = x1; x <= x2; x++) {
-        const colour =
-          rgba[spu.pixels![(y - spu.y1) * spu.width + (x - spu.x1)]];
+        const colour = rgba[spu.pixels![(y - spu.y1) * spu.width + (x - spu.x1)]];
         if (!colour[3]) continue;
         image.data.set(colour, ((y - y1) * image.width + (x - x1)) * 4);
         visible = true;
@@ -1212,11 +1069,7 @@ export class DvdPlayer {
     const box = this.canvas.getBoundingClientRect();
     const x = ((event.clientX - box.left) * this.canvas.width) / box.width;
     const y = ((event.clientY - box.top) * this.canvas.height) / box.height;
-    const hit = state
-      ? state.hli.buttons.findIndex(
-          b => x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2,
-        ) + 1
-      : 0;
+    const hit = state ? state.hli.buttons.findIndex(b => x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2) + 1 : 0;
     this.canvas.style.cursor = hit ? 'pointer' : '';
     if (hit) {
       if (hit !== this.vm.highlightedButton) this.vm.highlightedButton = hit;
@@ -1227,24 +1080,13 @@ export class DvdPlayer {
   }
 
   key(event: KeyboardEvent) {
-    const list =
-      event.target instanceof Element && event.target.closest('.dvd-popup');
+    const list = event.target instanceof Element && event.target.closest('.dvd-popup');
     if (list) {
       this.popupKey(event, list);
       return;
     }
-    if (
-      event.target instanceof HTMLInputElement ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.altKey
-    )
-      return;
-    if (
-      event.target instanceof HTMLButtonElement &&
-      (event.key === 'Enter' || event.key === ' ')
-    )
-      return;
+    if (event.target instanceof HTMLInputElement || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.target instanceof HTMLButtonElement && (event.key === 'Enter' || event.key === ' ')) return;
     const state = this.buttons();
     const arrow = (
       {
@@ -1254,10 +1096,7 @@ export class DvdPlayer {
         ArrowRight: 'right',
       } as Record<string, 'up' | 'down' | 'left' | 'right'>
     )[event.key];
-    const target =
-      arrow && state
-        ? state.hli.buttons[this.vm.highlightedButton - 1][arrow]
-        : 0;
+    const target = arrow && state ? state.hli.buttons[this.vm.highlightedButton - 1][arrow] : 0;
     // Over a title, an arrow that has no other button to go to keeps its
     // usual job (seeking), so a lone or hidden button doesn't take the keys.
     if (target && !(this.inTitle && target === this.vm.highlightedButton)) {
@@ -1267,8 +1106,7 @@ export class DvdPlayer {
     } else if (event.key === 'Enter' && state) {
       this.activate();
     } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-      if (this.inTitle)
-        this.seek(this.position() + (event.key === 'ArrowLeft' ? -SKIP : SKIP));
+      if (this.inTitle) this.seek(this.position() + (event.key === 'ArrowLeft' ? -SKIP : SKIP));
     } else if (event.key === ' ') {
       this.togglePause();
     } else if (event.key === 'm') {

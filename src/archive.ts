@@ -7,59 +7,18 @@
 //   mp4(base)         -> { url, duration } of the streaming mp4 made from
 //                        <base>.VOB, or null if the item doesn't have one
 
-export interface Mp4 {
-  url: string;
-  duration: number | null;
-  derivative: boolean;
-}
+import type {
+  Mp4,
+  Extras,
+  DiscSource,
+  ArchiveFile,
+  ArchiveMetadata,
+  Mp4Item,
+  ExtrasEntry,
+  ExtrasManifest,
+} from './archive-types.ts';
 
-export interface Extras {
-  main: string | null;
-  audio: Map<string, string>; // stream id -> m4a url
-  subsUrl: string | null;
-}
-
-export interface DiscSource {
-  title: string;
-  link: string | null;
-  readFile(name: string): Promise<Uint8Array>;
-  openStream(
-    name: string,
-    signal?: AbortSignal,
-  ): Promise<ReadableStream<Uint8Array>>;
-  openNav?(
-    base: string,
-    signal?: AbortSignal,
-  ): Promise<ReadableStream<Uint8Array> | null>;
-  mp4(base: string): Promise<Mp4 | null>;
-  extras?(base: string): Promise<Extras | null>;
-}
-
-export interface ArchiveFile {
-  name: string;
-  source?: string;
-  format?: string;
-  length?: string | number;
-}
-
-export interface ArchiveMetadata {
-  files: ArchiveFile[];
-  metadata?: { title?: string };
-}
-
-interface Mp4Item {
-  identifier: string;
-  files: ArchiveFile[];
-}
-
-// One VOB's entry in extras.json.
-export interface ExtrasEntry {
-  main?: string;
-  audio?: string[];
-  subs?: boolean;
-}
-
-export type ExtrasManifest = Record<string, ExtrasEntry>;
+export type { Mp4, Extras, DiscSource, ArchiveFile, ArchiveMetadata, ExtrasEntry, ExtrasManifest };
 
 const ARCHIVE = 'https://archive.org';
 const IMAGE_NAME = /\.(iso|cdr|img|udf)$/i;
@@ -85,9 +44,7 @@ function extrasFor(
   if (!entry) return null;
   return {
     main: entry.main || null,
-    audio: new Map(
-      (entry.audio || []).map(id => [id, audioUrl(`${base}.audio-${id}.m4a`)]),
-    ),
+    audio: new Map((entry.audio || []).map(id => [id, audioUrl(`${base}.audio-${id}.m4a`)])),
     subsUrl: entry.subs ? subsUrl(`${base}.spu.bin`) : null,
   };
 }
@@ -114,35 +71,20 @@ export class ArchiveSource implements DiscSource {
   title: string;
   link: string;
 
-  static async open(
-    identifier: string,
-    imageName: string | null = null,
-    mp4Identifier: string | null = null,
-  ) {
+  static async open(identifier: string, imageName: string | null = null, mp4Identifier: string | null = null) {
     const load = async (id: string): Promise<ArchiveMetadata> => {
-      const meta = await (
-        await get(`${ARCHIVE}/metadata/${encodeURIComponent(id)}`)
-      ).json();
+      const meta = await (await get(`${ARCHIVE}/metadata/${encodeURIComponent(id)}`)).json();
       if (!meta.files) throw new Error(`archive.org has no item "${id}"`);
       return meta;
     };
-    const [meta, mp4Meta] = await Promise.all([
-      load(identifier),
-      mp4Identifier ? load(mp4Identifier) : null,
-    ]);
+    const [meta, mp4Meta] = await Promise.all([load(identifier), mp4Identifier ? load(mp4Identifier) : null]);
     const images = meta.files.filter(
-      f =>
-        f.source === 'original' &&
-        (f.format === 'ISO Image' || IMAGE_NAME.test(f.name)),
+      f => f.source === 'original' && (f.format === 'ISO Image' || IMAGE_NAME.test(f.name)),
     );
-    const image = imageName
-      ? images.find(f => f.name === imageName)
-      : images[0];
+    const image = imageName ? images.find(f => f.name === imageName) : images[0];
     if (!image)
       throw new Error(
-        imageName
-          ? `"${imageName}" is not a disc image in ${identifier}`
-          : `${identifier} has no DVD disc image`,
+        imageName ? `"${imageName}" is not a disc image in ${identifier}` : `${identifier} has no DVD disc image`,
       );
     const source = new ArchiveSource(
       identifier,
@@ -158,12 +100,7 @@ export class ArchiveSource implements DiscSource {
     return source;
   }
 
-  constructor(
-    identifier: string,
-    meta: ArchiveMetadata,
-    image: string,
-    images = [image],
-  ) {
+  constructor(identifier: string, meta: ArchiveMetadata, image: string, images = [image]) {
     const stem = (name: string) =>
       name
         .split('/')
@@ -194,15 +131,10 @@ export class ArchiveSource implements DiscSource {
   // ("Disc 2.iso" -> "Disc 2/VTS_01_1.mp4"); those win, and files in another
   // disc's directory are never used.
   named(files: ArchiveFile[], leaf: string) {
-    const dirs = (f: ArchiveFile) =>
-      f.name.toLowerCase().split('/').slice(0, -1);
-    const found = files.filter(
-      f => f.name.split('/').pop()!.toLowerCase() === leaf.toLowerCase(),
-    );
+    const dirs = (f: ArchiveFile) => f.name.toLowerCase().split('/').slice(0, -1);
+    const found = files.filter(f => f.name.split('/').pop()!.toLowerCase() === leaf.toLowerCase());
     const mine = found.filter(f => dirs(f).includes(this.disc));
-    return mine.length
-      ? mine
-      : found.filter(f => !dirs(f).some(dir => this.otherDiscs.includes(dir)));
+    return mine.length ? mine : found.filter(f => !dirs(f).some(dir => this.otherDiscs.includes(dir)));
   }
 
   discUrl(name: string) {
@@ -246,9 +178,7 @@ export class ArchiveSource implements DiscSource {
   async openNav(base: string, signal?: AbortSignal) {
     for (const item of this.mp4Items) {
       const [file] = this.named(item.files, `${base}.nav.bin`);
-      if (file)
-        return (await get(this.corsUrl(file.name, item.identifier), signal))
-          .body!;
+      if (file) return (await get(this.corsUrl(file.name, item.identifier), signal)).body!;
     }
     return null;
   }
@@ -301,9 +231,7 @@ export class UrlSource implements DiscSource {
   }
 
   async readFile(name: string) {
-    return new Uint8Array(
-      await (await get(`${this.videoTs}/${name}`)).arrayBuffer(),
-    );
+    return new Uint8Array(await (await get(`${this.videoTs}/${name}`)).arrayBuffer());
   }
 
   async openStream(name: string, signal?: AbortSignal) {

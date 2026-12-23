@@ -60,11 +60,4 @@ export {
   type Vobu,
 } from './nav.ts';
 export { DvdPlayer, type DvdPlayerOptions } from './player.ts';
-export {
-  Domain,
-  DvdVM,
-  type CellStep,
-  type Step,
-  type VmDisc,
-  type VmOptions,
-} from './vm.ts';
+export { Domain, DvdVM, type CellStep, type Step, type VmDisc, type VmOptions } from './vm.ts';

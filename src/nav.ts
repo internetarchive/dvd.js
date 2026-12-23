@@ -103,12 +103,7 @@ const DSI = 0x407; // DSI payload offset inside a NAV pack
 const SRI_NONE = 0x3fffffff;
 
 function isStartCode(u8: Uint8Array, off: number, id: number) {
-  return (
-    u8[off] === 0 &&
-    u8[off + 1] === 0 &&
-    u8[off + 2] === 1 &&
-    u8[off + 3] === id
-  );
+  return u8[off] === 0 && u8[off + 1] === 0 && u8[off + 2] === 1 && u8[off + 3] === id;
 }
 
 export function isNavPack(u8: Uint8Array, off = 0) {
@@ -148,9 +143,7 @@ function parseButtons(dv: DataView, off: number, count: number) {
       down: dv.getUint8(b + 7) & 0x3f,
       left: dv.getUint8(b + 8) & 0x3f,
       right: dv.getUint8(b + 9) & 0x3f,
-      cmd: new Uint8Array(
-        dv.buffer.slice(dv.byteOffset + b + 10, dv.byteOffset + b + 18),
-      ),
+      cmd: new Uint8Array(dv.buffer.slice(dv.byteOffset + b + 10, dv.byteOffset + b + 18)),
     });
   }
   return buttons;
@@ -209,10 +202,7 @@ export function parseNavPack(u8: Uint8Array, off = 0): NavPack | null {
 function parsePts(u8: Uint8Array, off: number) {
   return (
     ((u8[off] >> 1) & 7) * 0x40000000 +
-    ((u8[off + 1] << 22) |
-      ((u8[off + 2] >> 1) << 15) |
-      (u8[off + 3] << 7) |
-      (u8[off + 4] >> 1))
+    ((u8[off + 1] << 22) | ((u8[off + 2] >> 1) << 15) | (u8[off + 3] << 7) | (u8[off + 4] >> 1))
   );
 }
 
@@ -300,9 +290,7 @@ export class VobScanner {
       o += c.length;
     }
     if (!this.spus.has(stream)) this.spus.set(stream, []);
-    this.spus
-      .get(stream)!
-      .push({ pts: cur.pts, data: data.subarray(0, cur.size), vobu: cur.vobu });
+    this.spus.get(stream)!.push({ pts: cur.pts, data: data.subarray(0, cur.size), vobu: cur.vobu });
     this.partial.delete(stream);
   }
 }
@@ -391,14 +379,7 @@ export function decodeSpu(data: Uint8Array): Spu {
   }
   spu.width = spu.x2 - spu.x1 + 1;
   spu.height = spu.y2 - spu.y1 + 1;
-  if (
-    spu.width <= 0 ||
-    spu.height <= 0 ||
-    spu.width > 720 ||
-    spu.height > 576 ||
-    !top
-  )
-    return spu;
+  if (spu.width <= 0 || spu.height <= 0 || spu.width > 720 || spu.height > 576 || !top) return spu;
 
   const pixels = new Uint8Array(spu.width * spu.height);
   const end = dv.getUint16(2);
@@ -441,8 +422,7 @@ export function decodeSpu(data: Uint8Array): Spu {
 export const SUBTITLE_MAGIC = 'DVDJSSP1';
 
 export function parseSubtitles(u8: Uint8Array) {
-  if (String.fromCharCode(...u8.subarray(0, 8)) !== SUBTITLE_MAGIC)
-    throw new Error('Not a dvd.js subtitle file');
+  if (String.fromCharCode(...u8.subarray(0, 8)) !== SUBTITLE_MAGIC) throw new Error('Not a dvd.js subtitle file');
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   const streams = new Map<number, SubtitleUnit[]>(); // stream id -> [{ time, data }], by time
   for (let p = 8; p + 7 <= u8.length;) {
@@ -450,9 +430,7 @@ export function parseSubtitles(u8: Uint8Array) {
     const time = dv.getUint32(p + 1) / 1000;
     const length = dv.getUint16(p + 5);
     if (!streams.has(stream)) streams.set(stream, []);
-    streams
-      .get(stream)!
-      .push({ time, data: u8.subarray(p + 7, p + 7 + length) });
+    streams.get(stream)!.push({ time, data: u8.subarray(p + 7, p + 7 + length) });
     p += 7 + length;
   }
   for (const units of streams.values()) units.sort((a, b) => a.time - b.time);
@@ -460,11 +438,7 @@ export function parseSubtitles(u8: Uint8Array) {
 }
 
 // PGC palette entry (Y, Cr, Cb) -> [r, g, b]
-export function paletteToRgb({
-  y,
-  cr,
-  cb,
-}: PaletteEntry): [number, number, number] {
+export function paletteToRgb({ y, cr, cb }: PaletteEntry): [number, number, number] {
   const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
   const yy = 1.164 * (y - 16);
   return [

@@ -29,13 +29,7 @@ export interface SrpSpec {
 }
 
 // One PGC as raw bytes. cells: [{ time (BCD u32), first, last, still, vobId, cellId }]
-export function buildPGC({
-  cells = [],
-  pre = [],
-  post = [],
-  next = 0,
-  time = 0,
-}: PgcSpec = {}) {
+export function buildPGC({ cells = [], pre = [], post = [], next = 0, time = 0 }: PgcSpec = {}) {
   const cmdOff = 0xec;
   const cmdLen = 8 + (pre.length + post.length) * 8;
   const pgmOff = cmdOff + cmdLen;
@@ -59,10 +53,7 @@ export function buildPGC({
   }
   cells.forEach((cell, i) => {
     const c = cellOff + i * 24;
-    dv.setUint8(
-      c,
-      ((cell.blockMode || 0) << 6) | ((cell.blockMode ? 1 : 0) << 4),
-    ); // an angle block
+    dv.setUint8(c, ((cell.blockMode || 0) << 6) | ((cell.blockMode ? 1 : 0) << 4)); // an angle block
     dv.setUint8(c + 2, cell.still || 0);
     dv.setUint32(c + 4, cell.time || 0);
     dv.setUint32(c + 8, cell.first || 0);
@@ -103,11 +94,7 @@ function buildPGCIUT(pgcs: SrpSpec[]) {
 
 type Table = [field: number, bytes: Uint8Array];
 
-function assemble(
-  magic: string,
-  header: (dv: DataView, u8: Uint8Array) => void,
-  tables: Table[],
-) {
+function assemble(magic: string, header: (dv: DataView, u8: Uint8Array) => void, tables: Table[]) {
   const sectors = 1 + tables.length;
   const u8 = new Uint8Array(sectors * 2048 + 2048);
   const dv = new DataView(u8.buffer);
@@ -158,13 +145,7 @@ export function buildVMG({
 }
 
 // pgcs: title PGCs [{ bytes }]; one title (and one part) per PGC
-export function buildVTS({
-  pgcs,
-  menus = [],
-}: {
-  pgcs: SrpSpec[];
-  menus?: SrpSpec[];
-}) {
+export function buildVTS({ pgcs, menus = [] }: { pgcs: SrpSpec[]; menus?: SrpSpec[] }) {
   const ptt = new Uint8Array(8 + pgcs.length * 8);
   const pdv = new DataView(ptt.buffer);
   pdv.setUint16(0, pgcs.length);

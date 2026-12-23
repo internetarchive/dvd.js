@@ -123,9 +123,7 @@ const SUBTITLE_KIND: Record<number, string> = {
   15: 'commentary for children',
 };
 const languages =
-  typeof Intl !== 'undefined' && Intl.DisplayNames
-    ? new Intl.DisplayNames(['en'], { type: 'language' })
-    : null;
+  typeof Intl !== 'undefined' && Intl.DisplayNames ? new Intl.DisplayNames(['en'], { type: 'language' }) : null;
 
 function languageName(code: string) {
   if (!/^[a-z]{2}$/.test(code)) return '';
@@ -226,11 +224,7 @@ export class MenuScan {
   // one (menus) the highlight comes from the VOB's first subpicture stream.
   // The highlight shows whether or not that stream's subtitles are switched
   // on, as on a player: discs don't mark their button pictures as forced.
-  stateAt(
-    key: string,
-    time: number,
-    stream: number | null = null,
-  ): MenuState | null {
+  stateAt(key: string, time: number, stream: number | null = null): MenuState | null {
     const vobus = this.scanner.vobus as MenuVobu[];
     const range = this.cells.get(key);
     // An interleaved cell's VOBUs aren't in one run or timed as the mp4 is,
@@ -247,12 +241,7 @@ export class MenuScan {
     const at = lo;
     let i = at;
     // "use the previous VOBU's highlight information"
-    while (
-      i > range.first &&
-      vobus[i].pci.hli.status >= 2 &&
-      !vobus[i].pci.hli.buttons.length
-    )
-      i--;
+    while (i > range.first && vobus[i].pci.hli.status >= 2 && !vobus[i].pci.hli.buttons.length) i--;
     const hli = vobus[i].pci.hli;
     if (!hli.status || !hli.buttons.length) return null;
     return { hli, spu: this.spuAt(range, at, stream) };
@@ -272,8 +261,7 @@ export class MenuScan {
     }
     const found = units[lo - 1];
     if (!found || found.vobu < range.first) return null;
-    if (!this.decoded.has(found))
-      this.decoded.set(found, decodeSpu(found.data));
+    if (!this.decoded.has(found)) this.decoded.set(found, decodeSpu(found.data));
     const spu = this.decoded.get(found)!;
     return spu.pixels ? spu : null;
   }
@@ -281,31 +269,22 @@ export class MenuScan {
 
 // Where each cell of a VOB set starts on the set's timeline, from the IFOs:
 // the cell address table gives the order, the PGCs give the durations.
-function layoutCells(
-  cellTable: CellAddress[],
-  vobuSectors: number[],
-  pgcs: PGC[],
-) {
+function layoutCells(cellTable: CellAddress[], vobuSectors: number[], pgcs: PGC[]) {
   const durations = new Map<string, number>();
   for (const pgc of pgcs) {
     pgc.cells.forEach((cell, i) => {
       const pos = pgc.cellPositions[i];
-      if (pos && cell.playbackTime > 0)
-        durations.set(cellKey(pos), cell.playbackTime);
+      if (pos && cell.playbackTime > 0) durations.set(cellKey(pos), cell.playbackTime);
     });
   }
   const cells = new Map<string, TimeSpan>();
   let time = 0;
-  for (const entry of [...cellTable].sort(
-    (a, b) => a.startSector - b.startSector,
-  )) {
+  for (const entry of [...cellTable].sort((a, b) => a.startSector - b.startSector)) {
     const key = cellKey(entry);
     if (cells.has(key)) continue;
     let duration = durations.get(key);
     if (duration === undefined) {
-      const vobus = vobuSectors.filter(
-        s => s >= entry.startSector && s <= entry.lastSector,
-      ).length;
+      const vobus = vobuSectors.filter(s => s >= entry.startSector && s <= entry.lastSector).length;
       duration = vobus * GUESSED_VOBU;
     }
     cells.set(key, { start: time, end: time + duration });
@@ -331,23 +310,17 @@ export class Disc {
   sets: Map<string, VobSet>;
   declare maxScanBytes: number;
 
-  static async open(
-    source: DiscSource,
-    { maxMenuBytes = 512 * 1024 * 1024 } = {},
-  ) {
+  static async open(source: DiscSource, { maxMenuBytes = 512 * 1024 * 1024 } = {}) {
     const vmg = parseVMG(await source.readFile('VIDEO_TS.IFO'));
     const numbers = Array.from({ length: vmg.nrTitleSets }, (_, i) => i + 1);
-    const ifos = await Promise.all(
-      numbers.map(n => source.readFile(`VTS_${pad(n)}_0.IFO`)),
-    );
+    const ifos = await Promise.all(numbers.map(n => source.readFile(`VTS_${pad(n)}_0.IFO`)));
     const vts: Record<number, VTS> = {};
     numbers.forEach((n, i) => {
       vts[n] = parseVTS(ifos[i]);
     });
     const disc = new Disc(source, vmg, vts);
 
-    const menuPgcs = (units: LanguageUnit[]) =>
-      units.flatMap(lu => lu.pgcit.map(srp => srp.pgc));
+    const menuPgcs = (units: LanguageUnit[]) => units.flatMap(lu => lu.pgcit.map(srp => srp.pgc));
     const jobs = [
       disc.addSet(
         Domain.VMGM,
@@ -424,10 +397,7 @@ export class Disc {
     for (const base of bases) {
       const mp4 = await this.source.mp4(base);
       if (!mp4) break;
-      const extras =
-        domain === Domain.VTS && this.source.extras
-          ? await this.source.extras(base)
-          : null;
+      const extras = domain === Domain.VTS && this.source.extras ? await this.source.extras(base) : null;
       set.files.push({ ...mp4, base, start: 0, extras });
     }
     for (let i = 1; i < set.files.length; i++) {
@@ -439,9 +409,7 @@ export class Disc {
 
   // A VOB set's buttons as a file of their own, if someone made one.
   openNav(base: string) {
-    return this.source.openNav
-      ? this.source.openNav(base).catch(() => null)
-      : Promise.resolve(null);
+    return this.source.openNav ? this.source.openNav(base).catch(() => null) : Promise.resolve(null);
   }
 
   // Start reading the menu VOBs. Nothing waits for this: the menus play as
@@ -477,10 +445,7 @@ export class Disc {
   }
 
   setFor(step: CellStep) {
-    const key =
-      step.domain === Domain.VMGM
-        ? `${Domain.VMGM}:0`
-        : `${step.domain}:${step.vtsN}`;
+    const key = step.domain === Domain.VMGM ? `${Domain.VMGM}:0` : `${step.domain}:${step.vtsN}`;
     return this.sets.get(key);
   }
 
@@ -506,10 +471,7 @@ export class Disc {
       const next = set.files[i + 1];
       const from = Math.max(span.start, file.start);
       const to = Math.min(span.end, next ? next.start : Infinity);
-      if (
-        to - from >= MIN_SEGMENT ||
-        (to > from && span.end - span.start < MIN_SEGMENT)
-      ) {
+      if (to - from >= MIN_SEGMENT || (to > from && span.end - span.start < MIN_SEGMENT)) {
         segments.push({ file, from: from - file.start, to: to - file.start });
       }
     });
@@ -529,10 +491,7 @@ export class Disc {
       const url = (extras && extras.audio.get(id)) || null;
       // Without extras.json all we know is that the mp4 has one of them.
       const inMp4 = extras ? extras.main === id : audio.length === 0;
-      const what = [
-        languageName(attr.lang) || `Track ${n + 1}`,
-        AUDIO_KIND[attr.codeExtension],
-      ]
+      const what = [languageName(attr.lang) || `Track ${n + 1}`, AUDIO_KIND[attr.codeExtension]]
         .filter(Boolean)
         .join(' ');
       audio.push({
@@ -550,10 +509,7 @@ export class Disc {
       const attr = attrs.subp[n];
       if (!(control >>> 31) || !attr) return;
       const id = 0x20 + ((control >>> (wide ? 16 : 24)) & 0x1f);
-      const what = [
-        languageName(attr.lang) || `Track ${n + 1}`,
-        SUBTITLE_KIND[attr.codeExtension],
-      ]
+      const what = [languageName(attr.lang) || `Track ${n + 1}`, SUBTITLE_KIND[attr.codeExtension]]
         .filter(Boolean)
         .join(' ');
       subs.push({
@@ -568,8 +524,7 @@ export class Disc {
       const names = list.map(track => track[field]);
       list.forEach((track, i) => {
         if (names.filter(name => name === names[i]).length > 1)
-          track[field] =
-            `${names[i]} ${names.slice(0, i + 1).filter(name => name === names[i]).length}`;
+          track[field] = `${names[i]} ${names.slice(0, i + 1).filter(name => name === names[i]).length}`;
       });
     };
     number(audio, 'label');
@@ -578,12 +533,7 @@ export class Disc {
     return { audio, subs };
   }
 
-  menuState(
-    set: VobSet,
-    position: CellPosition,
-    time: number,
-    stream: number | null = null,
-  ) {
+  menuState(set: VobSet, position: CellPosition, time: number, stream: number | null = null) {
     return set.scan ? set.scan.stateAt(cellKey(position), time, stream) : null;
   }
 }

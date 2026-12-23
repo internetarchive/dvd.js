@@ -7,14 +7,7 @@
 //   { type: 'cell', ... }  play this cell, then call cellEnded()
 //   { type: 'stop' }       the disc asked the player to stop
 
-import type {
-  Cell,
-  CellPosition,
-  PGC,
-  PGCSearchPointer,
-  VMG,
-  VTS,
-} from './ifo.ts';
+import type { Cell, CellPosition, PGC, PGCSearchPointer, VMG, VTS } from './ifo.ts';
 
 export const Domain = {
   FP: 'FP',
@@ -100,8 +93,7 @@ function bitReader(bytes: Uint8Array) {
   let v = 0n;
   for (const b of bytes) v = (v << 8n) | BigInt(b);
   // bits are numbered 63 (msb) .. 0; read `count` bits starting at `start`
-  return (start: number, count: number) =>
-    Number((v >> BigInt(start - count + 1)) & ((1n << BigInt(count)) - 1n));
+  return (start: number, count: number) => Number((v >> BigInt(start - count + 1)) & ((1n << BigInt(count)) - 1n));
 }
 
 function compare(op: number, a: number, b: number) {
@@ -172,8 +164,7 @@ export class DvdVM {
   reset() {
     this.gprm = new Uint16Array(16);
     this.sprm = new Uint16Array(24);
-    const lang =
-      (this.menuLang.charCodeAt(0) << 8) | this.menuLang.charCodeAt(1);
+    const lang = (this.menuLang.charCodeAt(0) << 8) | this.menuLang.charCodeAt(1);
     this.sprm[0] = lang;
     this.sprm[ASTN] = 15;
     this.sprm[SPSTN] = 62;
@@ -255,24 +246,12 @@ export class DvdVM {
   // cell marked as its first to one marked as its last.
   angleCells(cellN = this.cellN) {
     const cells = this.pgc ? this.pgc.cells : [];
-    const inBlock = (n: number) =>
-      n >= 1 && n <= cells.length && cells[n - 1].blockType === 1;
+    const inBlock = (n: number) => n >= 1 && n <= cells.length && cells[n - 1].blockType === 1;
     if (!inBlock(cellN)) return null;
     let first = cellN;
-    while (
-      cells[first - 1].blockMode !== 1 &&
-      inBlock(first - 1) &&
-      cells[first - 2].blockMode !== 3
-    )
-      first--;
+    while (cells[first - 1].blockMode !== 1 && inBlock(first - 1) && cells[first - 2].blockMode !== 3) first--;
     const block = [first];
-    for (
-      let n = first;
-      cells[n - 1].blockMode !== 3 &&
-      inBlock(n + 1) &&
-      cells[n].blockMode !== 1;
-      n++
-    )
+    for (let n = first; cells[n - 1].blockMode !== 3 && inBlock(n + 1) && cells[n].blockMode !== 1; n++)
       block.push(n + 1);
     return block;
   }
@@ -282,9 +261,7 @@ export class DvdVM {
   // the block doesn't have), otherwise the cell itself.
   angleCell(cellN = this.cellN) {
     const block = this.angleCells(cellN);
-    return block
-      ? block[Math.min(Math.max(this.angle, 1), block.length) - 1]
-      : cellN;
+    return block ? block[Math.min(Math.max(this.angle, 1), block.length) - 1] : cellN;
   }
 
   get inMenu() {
@@ -295,9 +272,7 @@ export class DvdVM {
 
   start() {
     this.reset();
-    return this.run(
-      this.setFirstPlay() ? this.playPGC() : this.linkTo('JumpTT', 1),
-    );
+    return this.run(this.setFirstPlay() ? this.playPGC() : this.linkTo('JumpTT', 1));
   }
 
   // Called by the player when the current cell (and its still time) is over.
@@ -310,8 +285,7 @@ export class DvdVM {
   // `time` is how far into the current cell a title is, so that a button
   // over the video that calls a menu can be resumed from where it was.
   activateButton(cmd: Uint8Array, time: number | null = null) {
-    this.callTime =
-      time === null ? null : { time, pgc: this.pgc, cellN: this.cellN };
+    this.callTime = time === null ? null : { time, pgc: this.pgc, cellN: this.cellN };
     try {
       const link = this.evalCommands([cmd]);
       if (!link) return null;
@@ -372,8 +346,7 @@ export class DvdVM {
   }
 
   prevProgram() {
-    if (!this.pgc || this.pgN <= 1)
-      return this.pgc ? this.run(this.linkTo('LinkTopPG')) : null;
+    if (!this.pgc || this.pgN <= 1) return this.pgc ? this.run(this.linkTo('LinkTopPG')) : null;
     return this.run(this.linkTo('LinkPrevPG'));
   }
 
@@ -398,10 +371,7 @@ export class DvdVM {
 
   pgcit(): PGCSearchPointer[] {
     if (this.domain === Domain.VTS) return this.vts.pgcit;
-    const units =
-      this.domain === Domain.VTSM
-        ? this.vts.menuUnits
-        : this.disc.vmg.menuUnits;
+    const units = this.domain === Domain.VTSM ? this.vts.menuUnits : this.disc.vmg.menuUnits;
     if (!units.length) return [];
     return (units.find(lu => lu.lang === this.menuLang) || units[0]).pgcit;
   }
@@ -446,15 +416,10 @@ export class DvdVM {
     this.domain = Domain.VTS;
     this.vtsN = vtsN;
     const ptt = this.vts.ptts[vtsTtn - 1]?.[part - 1];
-    if (!ptt)
-      throw new Error(
-        `No part ${part} of title ${vtsTtn} in title set ${vtsN}`,
-      );
+    if (!ptt) throw new Error(`No part ${part} of title ${vtsTtn} in title set ${vtsN}`);
     this.sprm[PTTN] = part;
     this.sprm[VTS_TTN] = vtsTtn;
-    const tt = this.disc.vmg.titles.findIndex(
-      t => t.vtsN === vtsN && t.vtsTtn === vtsTtn,
-    );
+    const tt = this.disc.vmg.titles.findIndex(t => t.vtsN === vtsN && t.vtsTtn === vtsTtn);
     if (tt >= 0) this.sprm[TTN] = tt + 1;
     this.setPGCN(ptt.pgcN);
     this.pgN = ptt.pgN;
@@ -469,20 +434,13 @@ export class DvdVM {
   saveResume(cellN: number) {
     // A button's time only means something in the cell it was pressed in.
     const call = this.callTime;
-    const there =
-      call && call.pgc === this.pgc && (cellN || this.cellN) === call.cellN;
+    const there = call && call.pgc === this.pgc && (cellN || this.cellN) === call.cellN;
     this.rsm = {
       vtsN: this.vtsN,
       pgcN: this.pgcN,
       pgN: this.pgN,
       cellN: cellN || this.cellN,
-      regs: [
-        this.sprm[TTN],
-        this.sprm[VTS_TTN],
-        this.sprm[TT_PGCN],
-        this.sprm[PTTN],
-        this.sprm[HL_BTNN],
-      ],
+      regs: [this.sprm[TTN], this.sprm[VTS_TTN], this.sprm[TT_PGCN], this.sprm[PTTN], this.sprm[HL_BTNN]],
       time: there ? call.time : null, // seconds into the cell, when the player knows
     };
   }
@@ -524,8 +482,7 @@ export class DvdVM {
   }
 
   playCell(resumeTime: number | null = null): Link | PlayThis {
-    if (this.cellN < 1 || this.cellN > this.pgc!.nrCells)
-      return this.playPGCPost();
+    if (this.cellN < 1 || this.cellN > this.pgc!.nrCells) return this.playPGCPost();
     // In a multi-angle block, play the cell of the chosen angle.
     this.cellN = this.angleCell();
     this.syncProgram();
@@ -562,9 +519,7 @@ export class DvdVM {
   run(start: Link | PlayThis): Step {
     let link: Link | PlayThis | Step = start;
     for (let guard = 0; guard < MAX_COMMANDS; guard++) {
-      this.log(
-        `link ${link.command} ${link.data1 ?? ''} ${link.data2 ?? ''} ${link.data3 ?? ''}`,
-      );
+      this.log(`link ${link.command} ${link.data1 ?? ''} ${link.data2 ?? ''} ${link.data3 ?? ''}`);
       link = this.processLink(link);
       if (link.type) return link;
     }
@@ -649,13 +604,13 @@ export class DvdVM {
         this.domain = Domain.VTS;
         this.vtsN = rsm.vtsN;
         this.setPGCN(rsm.pgcN);
-        [
-          this.sprm[TTN],
-          this.sprm[VTS_TTN],
-          this.sprm[TT_PGCN],
-          this.sprm[PTTN],
-          this.sprm[HL_BTNN],
-        ] = rsm.regs as [number, number, number, number, number];
+        [this.sprm[TTN], this.sprm[VTS_TTN], this.sprm[TT_PGCN], this.sprm[PTTN], this.sprm[HL_BTNN]] = rsm.regs as [
+          number,
+          number,
+          number,
+          number,
+          number,
+        ];
         if (data1) this.highlightedButton = data1;
         this.rsm = null;
         if (!rsm.cellN) {
@@ -701,9 +656,7 @@ export class DvdVM {
         this.domain = Domain.VTSM;
         if (data2) {
           this.sprm[VTS_TTN] = data2;
-          const tt = this.disc.vmg.titles.findIndex(
-            t => t.vtsN === this.vtsN && t.vtsTtn === data2,
-          );
+          const tt = this.disc.vmg.titles.findIndex(t => t.vtsN === this.vtsN && t.vtsTtn === data2);
           if (tt >= 0) this.sprm[TTN] = tt + 1;
         }
         this.setMenu(data3);
@@ -756,19 +709,13 @@ export class DvdVM {
 
   evalCommand(bytes: Uint8Array): CommandResult {
     const bits = bitReader(bytes);
-    const regOrData = (imm: number, start: number) =>
-      imm ? bits(start, 16) : this.reg(bits(start - 8, 8));
-    const regOrData2 = (imm: number, start: number) =>
-      imm ? bits(start - 1, 7) : this.gprm[bits(start - 4, 4)];
+    const regOrData = (imm: number, start: number) => (imm ? bits(start, 16) : this.reg(bits(start - 8, 8)));
+    const regOrData2 = (imm: number, start: number) => (imm ? bits(start - 1, 7) : this.gprm[bits(start - 4, 4)]);
     const op = bits(54, 3);
-    const if1 = () =>
-      !op || compare(op, this.reg(bits(39, 8)), regOrData(bits(55, 1), 31));
-    const if2 = () =>
-      !op || compare(op, this.reg(bits(15, 8)), this.reg(bits(7, 8)));
-    const if3 = () =>
-      !op || compare(op, this.reg(bits(47, 8)), regOrData(bits(55, 1), 15));
-    const if4 = () =>
-      !op || compare(op, this.reg(bits(51, 4)), regOrData(bits(55, 1), 31));
+    const if1 = () => !op || compare(op, this.reg(bits(39, 8)), regOrData(bits(55, 1), 31));
+    const if2 = () => !op || compare(op, this.reg(bits(15, 8)), this.reg(bits(7, 8)));
+    const if3 = () => !op || compare(op, this.reg(bits(47, 8)), regOrData(bits(55, 1), 15));
+    const if4 = () => !op || compare(op, this.reg(bits(51, 4)), regOrData(bits(55, 1), 31));
 
     const linkSubins = (cond: boolean) => {
       const name = LINK_SUBINS[bits(4, 5)];
@@ -812,12 +759,7 @@ export class DvdVM {
               return { link: this.linkTo('JumpSS_VMGM_MENU', bits(19, 4)) };
             case 2:
               return {
-                link: this.linkTo(
-                  'JumpSS_VTSM',
-                  bits(31, 8),
-                  bits(39, 8),
-                  bits(19, 4),
-                ),
+                link: this.linkTo('JumpSS_VTSM', bits(31, 8), bits(39, 8), bits(19, 4)),
               };
             default:
               return { link: this.linkTo('JumpSS_VMGM_PGC', bits(46, 15)) };
@@ -897,8 +839,7 @@ export class DvdVM {
       switch (bits(59, 4)) {
         case 1: // SetSTN
           for (let i = 1; i <= 3; i++) {
-            if (bits(47 - i * 8, 1) && cond)
-              this.sprm[i] = regOrData2(imm, 47 - i * 8);
+            if (bits(47 - i * 8, 1) && cond) this.sprm[i] = regOrData2(imm, 47 - i * 8);
           }
           break;
         case 2: // SetNVTMR

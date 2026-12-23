@@ -8,9 +8,7 @@ test('parseDvdTime reads BCD times at the disc frame rate', () => {
   assert.equal(parseDvdTime(0x00000000), 0);
   assert.equal(parseDvdTime(0x01023040 | 0x05), 3750 + 5 / 25); // PAL 01:02:30.05
   // NTSC counts 30 frames a second, so real time runs 0.1% long
-  assert.ok(
-    Math.abs(parseDvdTime(0x001045c0 | 0x15) - (645 + 15 / 30) * 1.001) < 1e-9,
-  );
+  assert.ok(Math.abs(parseDvdTime(0x001045c0 | 0x15) - (645 + 15 / 30) * 1.001) < 1e-9);
 });
 
 test('parseVMG reads the first-play PGC, titles and menus', () => {
@@ -54,9 +52,7 @@ test('parseVTS reads title PGCs, cells and chapters', () => {
         },
         {
           bytes: buildPGC({
-            cells: [
-              { time: 0x00020040, first: 600, last: 999, vobId: 2, cellId: 1 },
-            ],
+            cells: [{ time: 0x00020040, first: 600, last: 999, vobId: 2, cellId: 1 }],
           }),
         },
       ],

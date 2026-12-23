@@ -5,20 +5,13 @@ import { ArchiveSource, type ArchiveFile } from '../src/archive.ts';
 
 const file = (name: string, source = 'original') => ({ name, source });
 
-function source(
-  files: ArchiveFile[],
-  image = 'Disc 2.iso',
-  images = ['Disc 1.iso', 'Disc 2.iso'],
-) {
+function source(files: ArchiveFile[], image = 'Disc 2.iso', images = ['Disc 1.iso', 'Disc 2.iso']) {
   return new ArchiveSource('item', { files }, image, images);
 }
 
 test('a disc takes the mp4 in its own directory', async () => {
   const s = source([file('Disc 1/VTS_01_1.mp4'), file('Disc 2/VTS_01_1.mp4')]);
-  assert.equal(
-    (await s.mp4('VTS_01_1'))!.url,
-    'https://archive.org/download/item/Disc%202/VTS_01_1.mp4',
-  );
+  assert.equal((await s.mp4('VTS_01_1'))!.url, 'https://archive.org/download/item/Disc%202/VTS_01_1.mp4');
 });
 
 test("a disc never takes another disc's files", async () => {
@@ -29,16 +22,11 @@ test("a disc never takes another disc's files", async () => {
 
 test('files outside any disc directory are shared', async () => {
   const s = source([file('dvdjs/VTS_01_1.mp4'), file('Disc 1/VTS_01_1.mp4')]);
-  assert.equal(
-    (await s.mp4('VTS_01_1'))!.url,
-    'https://archive.org/download/item/dvdjs/VTS_01_1.mp4',
-  );
+  assert.equal((await s.mp4('VTS_01_1'))!.url, 'https://archive.org/download/item/dvdjs/VTS_01_1.mp4');
 });
 
 test("the archive's own derivative wins, and extras made for another mp4 are not used", async () => {
-  const s = source([file('VTS_01_1.mp4', 'derivative')], 'disc.iso', [
-    'disc.iso',
-  ]);
+  const s = source([file('VTS_01_1.mp4', 'derivative')], 'disc.iso', ['disc.iso']);
   s.mp4Items.push({
     identifier: 'extra',
     files: [file('dvdjs/VTS_01_1.mp4'), file('dvdjs/extras.json')],
@@ -66,18 +54,10 @@ test('extras come from the extras.json beside the mp4', async () => {
     } as Response;
   });
   const extras = await s.extras('VTS_01_1');
-  assert.deepEqual(fetched, [
-    'https://archive.org/cors/extra/dvdjs/extras.json',
-  ]);
+  assert.deepEqual(fetched, ['https://archive.org/cors/extra/dvdjs/extras.json']);
   assert.equal(extras!.main, '80');
-  assert.deepEqual(
-    [...extras!.audio],
-    [['81', 'https://archive.org/download/extra/dvdjs/VTS_01_1.audio-81.m4a']],
-  );
-  assert.equal(
-    extras!.subsUrl,
-    'https://archive.org/cors/extra/dvdjs/VTS_01_1.spu.bin',
-  );
+  assert.deepEqual([...extras!.audio], [['81', 'https://archive.org/download/extra/dvdjs/VTS_01_1.audio-81.m4a']]);
+  assert.equal(extras!.subsUrl, 'https://archive.org/cors/extra/dvdjs/VTS_01_1.spu.bin');
   await s.extras('VTS_01_1');
   assert.equal(fetched.length, 1);
 });
@@ -95,9 +75,7 @@ test("a VOB's nav file is found in any item, in the disc's own directory", async
     return { ok: true, body: 'stream' } as unknown as Response;
   });
   assert.equal(await s.openNav('VTS_01_0'), 'stream');
-  assert.deepEqual(fetched, [
-    'https://archive.org/cors/extra/Disc%202/VTS_01_0.nav.bin',
-  ]);
+  assert.deepEqual(fetched, ['https://archive.org/cors/extra/Disc%202/VTS_01_0.nav.bin']);
   assert.equal(await s.openNav('VTS_02_1'), null);
   assert.equal(fetched.length, 1);
 });

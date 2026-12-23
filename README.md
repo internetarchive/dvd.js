@@ -202,6 +202,7 @@ To play a disc from local files instead of archive.org:
 | `src/vm.ts` | DVD virtual machine: registers, command interpreter, PGC state machine |
 | `src/disc.ts` | Maps cells onto the mp4 timelines; streams the menu VOBs |
 | `src/archive.ts` | archive.org item access (and plain URLs for local use) |
+| `src/archive-types.ts` | The types of `src/archive.ts`, `DiscSource` among them |
 | `src/player.ts` | The player UI |
 | `tools/make-derivatives.mjs` | Makes the per-VOB mp4s with ffmpeg, and the audio, subtitle and button files |
 | `tools/make_derivatives.py` | The same, in Python |

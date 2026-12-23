@@ -54,10 +54,8 @@ function disc() {
   return { vmg, vts: { 1: vts } };
 }
 
-const where = (s: Step | null) =>
-  s!.type === 'cell' ? `${s!.domain} ${s!.pgcN}/${s!.cellN}` : s!.type;
-const pick = (n: number) =>
-  cmd(`7101000000${n.toString(16).padStart(2, '0')}000d`); // g0 = n; LinkTailPGC
+const where = (s: Step | null) => (s!.type === 'cell' ? `${s!.domain} ${s!.pgcN}/${s!.cellN}` : s!.type);
+const pick = (n: number) => cmd(`7101000000${n.toString(16).padStart(2, '0')}000d`); // g0 = n; LinkTailPGC
 
 test('first play lands on the menu', () => {
   const vm = new DvdVM(disc());
@@ -163,10 +161,7 @@ test('a button over a title that calls a menu resumes where the title was', () =
   vm.start();
   vm.activateButton(pick(1));
   // CallSS VMGM title menu, resume cell 1: what a button over the video does
-  assert.equal(
-    where(vm.activateButton(cmd('3008000001420000'), 42)),
-    `${Domain.VMGM} 1/1`,
-  );
+  assert.equal(where(vm.activateButton(cmd('3008000001420000'), 42)), `${Domain.VMGM} 1/1`);
   const step = vm.resume();
   assert.equal(where(step), `${Domain.VTS} 1/1`);
   assert.equal((step as CellStep).resumeTime, 42);
@@ -192,10 +187,7 @@ test("a button's time is not carried into another title it jumps to", () => {
   vm.start();
   vm.activateButton(pick(1));
   // a button over title 1, 42 s in, that jumps to title 2
-  assert.equal(
-    where(vm.activateButton(cmd('3002000000020000'), 42)),
-    `${Domain.VMGM} 1/1`,
-  );
+  assert.equal(where(vm.activateButton(cmd('3002000000020000'), 42)), `${Domain.VMGM} 1/1`);
   assert.equal(vm.rsm!.pgcN, 2);
   assert.equal(vm.rsm!.time, null);
 });
