@@ -4,9 +4,9 @@ This is the Internet Archive's modified fork of
 [rajbot/dvd.js](https://github.com/rajbot/dvd.js), written by Raj Kumar. See
 [About this fork](#about-this-fork).
 
-**Demo: https://www.bitstream.io/dvd.js/** — pick a disc from the list, or try
-[BBS: The Documentary](https://www.bitstream.io/dvd.js/?item=BBS_Documentary_DVD_Set&iso=BBS%20Documentary%20Disc%201.iso&mp4item=dvdjs-bbs-documentary-demo) or
-[Big Buck Bunny](https://www.bitstream.io/dvd.js/?item=BigBuckBunny&mp4item=dvdjs-big-buck-bunny-demo)
+**Demo: https://internetarchive.github.io/dvd.js/** — pick a disc from the list, or try
+[BBS: The Documentary](https://internetarchive.github.io/dvd.js/?item=BBS_Documentary_DVD_Set&iso=BBS%20Documentary%20Disc%201.iso&mp4item=dvdjs-bbs-documentary-demo) or
+[Big Buck Bunny](https://internetarchive.github.io/dvd.js/?item=BigBuckBunny&mp4item=dvdjs-big-buck-bunny-demo)
 directly.
 
 A DVD-Video player for the browser. It plays a DVD image stored in an
