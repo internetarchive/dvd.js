@@ -1,8 +1,9 @@
+// Modified by the Internet Archive, 2026-12. See README.md.
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { parseVMG, parseVTS } from '../src/ifo.js';
-import { Domain, DvdVM } from '../src/vm.js';
-import { buildPGC, buildVMG, buildVTS, cmd } from './helpers.js';
+import { parseVMG, parseVTS } from '../src/ifo.ts';
+import { Domain, DvdVM, type CellStep, type Step } from '../src/vm.ts';
+import { buildPGC, buildVMG, buildVTS, cmd } from './helpers.ts';
 
 // A two-title disc with a main menu, wired the way dvdauthor does it:
 // first play jumps to the menu; menu buttons set g0 and the menu's post
@@ -21,24 +22,40 @@ function disc() {
   const vmg = parseVMG(
     buildVMG({
       firstPlay: buildPGC({ pre: ['3006000000420000'] }), // JumpSS VMGM title menu
-      titles: [{ vtsN: 1, vtsTtn: 1 }, { vtsN: 1, vtsTtn: 2 }],
+      titles: [
+        { vtsN: 1, vtsTtn: 1 },
+        { vtsN: 1, vtsTtn: 2 },
+      ],
       menus: [{ entryId: 0x82, bytes: menu }],
-    })
+    }),
   );
   const toMenu = '3008000001420000'; // CallSS VMGM title menu, resume cell 1
   const vts = parseVTS(
     buildVTS({
       pgcs: [
-        { bytes: buildPGC({ cells: [{ time: 0x00010040, cellId: 1 }, { time: 0x00010040, cellId: 2 }], post: [toMenu] }) },
-        { bytes: buildPGC({ cells: [{ time: 0x00020040, vobId: 2, cellId: 1 }], post: [toMenu] }) },
+        {
+          bytes: buildPGC({
+            cells: [
+              { time: 0x00010040, cellId: 1 },
+              { time: 0x00010040, cellId: 2 },
+            ],
+            post: [toMenu],
+          }),
+        },
+        {
+          bytes: buildPGC({
+            cells: [{ time: 0x00020040, vobId: 2, cellId: 1 }],
+            post: [toMenu],
+          }),
+        },
       ],
-    })
+    }),
   );
   return { vmg, vts: { 1: vts } };
 }
 
-const where = (s) => (s.type === 'cell' ? `${s.domain} ${s.pgcN}/${s.cellN}` : s.type);
-const pick = (n) => cmd(`7101000000${n.toString(16).padStart(2, '0')}000d`); // g0 = n; LinkTailPGC
+const where = (s: Step | null) => (s!.type === 'cell' ? `${s!.domain} ${s!.pgcN}/${s!.cellN}` : s!.type);
+const pick = (n: number) => cmd(`7101000000${n.toString(16).padStart(2, '0')}000d`); // g0 = n; LinkTailPGC
 
 test('first play lands on the menu', () => {
   const vm = new DvdVM(disc());
@@ -57,7 +74,7 @@ test('buttons run their command and jump to a title', () => {
   vm.start();
   const step = vm.activateButton(pick(2));
   assert.equal(where(step), `${Domain.VTS} 2/1`);
-  assert.deepEqual(step.position, { vobId: 2, cellId: 1 });
+  assert.deepEqual((step as CellStep).position, { vobId: 2, cellId: 1 });
   assert.equal(vm.title, 2);
 });
 
@@ -84,7 +101,7 @@ test('menu call saves the position and resume returns to it', () => {
   assert.equal(where(vm.menuCall(2, 12.5)), `${Domain.VMGM} 1/1`);
   const step = vm.resume();
   assert.equal(where(step), `${Domain.VTS} 1/2`);
-  assert.equal(step.resumeTime, 12.5);
+  assert.equal((step as CellStep).resumeTime, 12.5);
   assert.equal(vm.resume(), null);
 });
 
@@ -94,7 +111,7 @@ test('jumpCell seeks inside the current PGC', () => {
   vm.activateButton(pick(1));
   const step = vm.jumpCell(2, 30);
   assert.equal(where(step), `${Domain.VTS} 1/2`);
-  assert.equal(step.resumeTime, 30);
+  assert.equal((step as CellStep).resumeTime, 30);
   assert.equal(vm.jumpCell(3), null);
 });
 
@@ -126,14 +143,14 @@ test('a menu call that runs off the end of the disc leaves the player where it w
     buildVTS({
       pgcs: [{ bytes: buildPGC({ cells: [{ time: 0x00010040, cellId: 1 }] }) }],
       menus: [{ entryId: 0x83, bytes: root }],
-    })
+    }),
   );
   const vm = new DvdVM(d);
   vm.start();
   const title = vm.activateButton(pick(1));
   assert.equal(vm.menuCall(3, 5), null);
   assert.equal(vm.domain, Domain.VTS);
-  assert.equal(vm.pgc, title.pgc);
+  assert.equal(vm.pgc, (title as CellStep).pgc);
   assert.equal(vm.gprm[1], 0);
   assert.equal(vm.rsm, null);
   assert.equal(vm.stopped, false);
@@ -147,7 +164,7 @@ test('a button over a title that calls a menu resumes where the title was', () =
   assert.equal(where(vm.activateButton(cmd('3008000001420000'), 42)), `${Domain.VMGM} 1/1`);
   const step = vm.resume();
   assert.equal(where(step), `${Domain.VTS} 1/1`);
-  assert.equal(step.resumeTime, 42);
+  assert.equal((step as CellStep).resumeTime, 42);
 });
 
 test("a button's time is not carried into another title it jumps to", () => {
@@ -157,17 +174,22 @@ test("a button's time is not carried into another title it jumps to", () => {
     buildVTS({
       pgcs: [
         { bytes: buildPGC({ cells: [{ time: 0x00010040, cellId: 1 }] }) },
-        { bytes: buildPGC({ cells: [{ time: 0x00020040, vobId: 2, cellId: 1 }], pre: ['3008000000420000'] }) },
+        {
+          bytes: buildPGC({
+            cells: [{ time: 0x00020040, vobId: 2, cellId: 1 }],
+            pre: ['3008000000420000'],
+          }),
+        },
       ],
-    })
+    }),
   );
   const vm = new DvdVM(d);
   vm.start();
   vm.activateButton(pick(1));
   // a button over title 1, 42 s in, that jumps to title 2
   assert.equal(where(vm.activateButton(cmd('3002000000020000'), 42)), `${Domain.VMGM} 1/1`);
-  assert.equal(vm.rsm.pgcN, 2);
-  assert.equal(vm.rsm.time, null);
+  assert.equal(vm.rsm!.pgcN, 2);
+  assert.equal(vm.rsm!.time, null);
 });
 
 test('a multi-angle block plays the chosen angle and then moves past the others', () => {

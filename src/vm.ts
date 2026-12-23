@@ -1,3 +1,4 @@
+// Modified by the Internet Archive, 2026-12. See README.md.
 // The DVD virtual machine: registers, the navigation command interpreter and
 // the PGC/program/cell state machine. Modelled on the behaviour of libdvdnav's
 // vm, written from the DVD-Video command set description.
@@ -6,7 +7,75 @@
 //   { type: 'cell', ... }  play this cell, then call cellEnded()
 //   { type: 'stop' }       the disc asked the player to stop
 
-export const Domain = { FP: 'FP', VMGM: 'VMGM', VTSM: 'VTSM', VTS: 'VTS' };
+import type { Cell, CellPosition, PGC, PGCSearchPointer, VMG, VTS } from './ifo.ts';
+
+export const Domain = {
+  FP: 'FP',
+  VMGM: 'VMGM',
+  VTSM: 'VTSM',
+  VTS: 'VTS',
+} as const;
+export type Domain = (typeof Domain)[keyof typeof Domain];
+
+export interface VmDisc {
+  vmg: VMG;
+  vts: Record<number, VTS>;
+}
+
+export interface VmOptions {
+  menuLang?: string;
+  log?: ((line: string) => void) | null;
+}
+
+export interface Link {
+  type?: undefined;
+  command: string;
+  data1: number;
+  data2: number;
+  data3: number;
+  resumeTime?: number | null;
+}
+
+interface PlayThis {
+  type?: undefined;
+  command: 'PlayThis';
+  resumeTime: number | null;
+  data1?: undefined;
+  data2?: undefined;
+  data3?: undefined;
+}
+
+export interface CellStep {
+  type: 'cell';
+  domain: Domain;
+  vtsN: number;
+  pgcN: number;
+  pgN: number;
+  cellN: number;
+  pgc: PGC;
+  cell: Cell;
+  position: CellPosition;
+  resumeTime: number | null | undefined;
+}
+
+export type Step = CellStep | { type: 'stop' } | { type: 'none' };
+
+interface Resume {
+  vtsN: number;
+  pgcN: number;
+  pgN: number;
+  cellN: number;
+  regs: number[];
+  time: number | null;
+}
+
+interface CallTime {
+  time: number;
+  pgc: PGC | null;
+  cellN: number;
+}
+
+type CommandResult = { link?: Link; line?: number };
 
 // SPRM indices
 const ASTN = 1;
@@ -20,34 +89,72 @@ const HL_BTNN = 8;
 
 const MAX_COMMANDS = 100000;
 
-function bitReader(bytes) {
+function bitReader(bytes: Uint8Array) {
   let v = 0n;
   for (const b of bytes) v = (v << 8n) | BigInt(b);
   // bits are numbered 63 (msb) .. 0; read `count` bits starting at `start`
-  return (start, count) => Number((v >> BigInt(start - count + 1)) & ((1n << BigInt(count)) - 1n));
+  return (start: number, count: number) => Number((v >> BigInt(start - count + 1)) & ((1n << BigInt(count)) - 1n));
 }
 
-function compare(op, a, b) {
+function compare(op: number, a: number, b: number) {
   switch (op) {
-    case 1: return (a & b) !== 0;
-    case 2: return a === b;
-    case 3: return a !== b;
-    case 4: return a >= b;
-    case 5: return a > b;
-    case 6: return a <= b;
-    case 7: return a < b;
-    default: return false;
+    case 1:
+      return (a & b) !== 0;
+    case 2:
+      return a === b;
+    case 3:
+      return a !== b;
+    case 4:
+      return a >= b;
+    case 5:
+      return a > b;
+    case 6:
+      return a <= b;
+    case 7:
+      return a < b;
+    default:
+      return false;
   }
 }
 
 const LINK_SUBINS = [
-  'LinkNoLink', 'LinkTopC', 'LinkNextC', 'LinkPrevC', null, 'LinkTopPG', 'LinkNextPG', 'LinkPrevPG',
-  null, 'LinkTopPGC', 'LinkNextPGC', 'LinkPrevPGC', 'LinkGoUpPGC', 'LinkTailPGC', null, null, 'LinkRSM',
+  'LinkNoLink',
+  'LinkTopC',
+  'LinkNextC',
+  'LinkPrevC',
+  null,
+  'LinkTopPG',
+  'LinkNextPG',
+  'LinkPrevPG',
+  null,
+  'LinkTopPGC',
+  'LinkNextPGC',
+  'LinkPrevPGC',
+  'LinkGoUpPGC',
+  'LinkTailPGC',
+  null,
+  null,
+  'LinkRSM',
 ];
 
 export class DvdVM {
+  disc: VmDisc;
+  menuLang: string;
+  log: (line: string) => void;
+  declare gprm: Uint16Array;
+  declare sprm: Uint16Array;
+  declare domain: Domain;
+  declare vtsN: number;
+  declare pgc: PGC | null;
+  declare pgcN: number;
+  declare pgN: number;
+  declare cellN: number;
+  declare rsm: Resume | null;
+  declare callTime: CallTime | null;
+  declare stopped: boolean;
+
   // disc: { vmg, vts: { [n]: parsed VTS ifo } }
-  constructor(disc, { menuLang = 'en', log = null } = {}) {
+  constructor(disc: VmDisc, { menuLang = 'en', log = null }: VmOptions = {}) {
     this.disc = disc;
     this.menuLang = menuLang;
     this.log = log || (() => {});
@@ -93,7 +200,7 @@ export class DvdVM {
     return this.sprm[HL_BTNN] >> 10;
   }
 
-  set highlightedButton(n) {
+  set highlightedButton(n: number) {
     this.sprm[HL_BTNN] = n << 10;
   }
 
@@ -106,7 +213,7 @@ export class DvdVM {
     return this.sprm[ASTN];
   }
 
-  set audioTrack(n) {
+  set audioTrack(n: number) {
     this.sprm[ASTN] = n;
   }
 
@@ -121,7 +228,7 @@ export class DvdVM {
     return this.sprm[SPSTN] & 0x3f;
   }
 
-  set subtitleTrack(n) {
+  set subtitleTrack(n: number | null) {
     this.sprm[SPSTN] = n === null ? this.sprm[SPSTN] & 0x3f : 0x40 | n;
   }
 
@@ -130,7 +237,7 @@ export class DvdVM {
     return this.sprm[AGLN];
   }
 
-  set angle(n) {
+  set angle(n: number) {
     this.sprm[AGLN] = n;
   }
 
@@ -139,12 +246,13 @@ export class DvdVM {
   // cell marked as its first to one marked as its last.
   angleCells(cellN = this.cellN) {
     const cells = this.pgc ? this.pgc.cells : [];
-    const inBlock = (n) => n >= 1 && n <= cells.length && cells[n - 1].blockType === 1;
+    const inBlock = (n: number) => n >= 1 && n <= cells.length && cells[n - 1].blockType === 1;
     if (!inBlock(cellN)) return null;
     let first = cellN;
     while (cells[first - 1].blockMode !== 1 && inBlock(first - 1) && cells[first - 2].blockMode !== 3) first--;
     const block = [first];
-    for (let n = first; cells[n - 1].blockMode !== 3 && inBlock(n + 1) && cells[n].blockMode !== 1; n++) block.push(n + 1);
+    for (let n = first; cells[n - 1].blockMode !== 3 && inBlock(n + 1) && cells[n].blockMode !== 1; n++)
+      block.push(n + 1);
     return block;
   }
 
@@ -168,7 +276,7 @@ export class DvdVM {
   }
 
   // Called by the player when the current cell (and its still time) is over.
-  cellEnded() {
+  cellEnded(): Step {
     return this.run(this.playCellPost());
   }
 
@@ -176,7 +284,7 @@ export class DvdVM {
   // otherwise null (the menu keeps playing).
   // `time` is how far into the current cell a title is, so that a button
   // over the video that calls a menu can be resumed from where it was.
-  activateButton(cmd, time = null) {
+  activateButton(cmd: Uint8Array, time: number | null = null) {
     this.callTime = time === null ? null : { time, pgc: this.pgc, cellN: this.cellN };
     try {
       const link = this.evalCommands([cmd]);
@@ -191,16 +299,27 @@ export class DvdVM {
   // Remote-control "menu" keys. menuId: 2 title, 3 root, 4 subpicture,
   // 5 audio, 6 angle, 7 chapter. Returns null if the disc has no such menu.
   // `time` is how far into the current cell the title is, for resume().
-  menuCall(menuId, time = null) {
+  menuCall(menuId: number, time: number | null = null) {
     const fromTitle = this.domain === Domain.VTS;
     const domain = menuId === 2 ? Domain.VMGM : Domain.VTSM;
     if (!this.findMenu(domain, menuId)) return null;
     const { gprm, sprm, vtsN, pgc, pgcN, pgN, cellN, rsm, stopped } = this;
-    const before = { gprm: gprm.slice(), sprm: sprm.slice(), domain: this.domain, vtsN, pgc, pgcN, pgN, cellN, rsm, stopped };
+    const before = {
+      gprm: gprm.slice(),
+      sprm: sprm.slice(),
+      domain: this.domain,
+      vtsN,
+      pgc,
+      pgcN,
+      pgN,
+      cellN,
+      rsm,
+      stopped,
+    };
     try {
       if (fromTitle) {
         this.saveResume(this.cellN);
-        this.rsm.time = time;
+        this.rsm!.time = time;
       }
       this.domain = domain;
       this.setMenu(menuId);
@@ -216,7 +335,7 @@ export class DvdVM {
     return null;
   }
 
-  jumpTitle(title) {
+  jumpTitle(title: number) {
     if (title < 1 || title > this.disc.vmg.titles.length) return null;
     return this.run(this.linkTo('JumpTT', title));
   }
@@ -238,7 +357,7 @@ export class DvdVM {
   }
 
   // Seek support: play cell `cellN` of the current PGC from `time` seconds in.
-  jumpCell(cellN, time = 0) {
+  jumpCell(cellN: number, time = 0) {
     if (!this.pgc || cellN < 1 || cellN > this.pgc.nrCells) return null;
     this.cellN = cellN;
     return this.run(this.playCell(time));
@@ -246,18 +365,18 @@ export class DvdVM {
 
   // ---- state helpers -------------------------------------------------------
 
-  linkTo(command, data1 = 0, data2 = 0, data3 = 0) {
+  linkTo(command: string, data1 = 0, data2 = 0, data3 = 0): Link {
     return { command, data1, data2, data3 };
   }
 
-  pgcit() {
+  pgcit(): PGCSearchPointer[] {
     if (this.domain === Domain.VTS) return this.vts.pgcit;
     const units = this.domain === Domain.VTSM ? this.vts.menuUnits : this.disc.vmg.menuUnits;
     if (!units.length) return [];
-    return (units.find((lu) => lu.lang === this.menuLang) || units[0]).pgcit;
+    return (units.find(lu => lu.lang === this.menuLang) || units[0]).pgcit;
   }
 
-  findMenu(domain, menuId) {
+  findMenu(domain: Domain, menuId: number) {
     const saved = this.domain;
     this.domain = domain;
     let pgcit;
@@ -266,7 +385,7 @@ export class DvdVM {
     } finally {
       this.domain = saved;
     }
-    const i = pgcit.findIndex((srp) => srp.entryId === (0x80 | menuId));
+    const i = pgcit.findIndex(srp => srp.entryId === (0x80 | menuId));
     return i < 0 ? 0 : i + 1;
   }
 
@@ -278,7 +397,7 @@ export class DvdVM {
     return !!this.pgc;
   }
 
-  setPGCN(pgcN) {
+  setPGCN(pgcN: number) {
     const srp = this.pgcit()[pgcN - 1];
     if (!srp) throw new Error(`No PGC ${pgcN} in ${this.domain} domain`);
     this.pgc = srp.pgc;
@@ -287,32 +406,32 @@ export class DvdVM {
     if (this.domain === Domain.VTS) this.sprm[TT_PGCN] = pgcN;
   }
 
-  setMenu(menuId) {
+  setMenu(menuId: number) {
     const pgcN = this.findMenu(this.domain, menuId);
     if (!pgcN) throw new Error(`No menu ${menuId} in ${this.domain} domain`);
     this.setPGCN(pgcN);
   }
 
-  setVtsPtt(vtsN, vtsTtn, part) {
+  setVtsPtt(vtsN: number, vtsTtn: number, part: number) {
     this.domain = Domain.VTS;
     this.vtsN = vtsN;
     const ptt = this.vts.ptts[vtsTtn - 1]?.[part - 1];
     if (!ptt) throw new Error(`No part ${part} of title ${vtsTtn} in title set ${vtsN}`);
     this.sprm[PTTN] = part;
     this.sprm[VTS_TTN] = vtsTtn;
-    const tt = this.disc.vmg.titles.findIndex((t) => t.vtsN === vtsN && t.vtsTtn === vtsTtn);
+    const tt = this.disc.vmg.titles.findIndex(t => t.vtsN === vtsN && t.vtsTtn === vtsTtn);
     if (tt >= 0) this.sprm[TTN] = tt + 1;
     this.setPGCN(ptt.pgcN);
     this.pgN = ptt.pgN;
   }
 
-  setTitle(tt) {
+  setTitle(tt: number) {
     const title = this.disc.vmg.titles[tt - 1];
     if (!title) throw new Error(`No title ${tt}`);
     this.setVtsPtt(title.vtsN, title.vtsTtn, 1);
   }
 
-  saveResume(cellN) {
+  saveResume(cellN: number) {
     // A button's time only means something in the cell it was pressed in.
     const call = this.callTime;
     const there = call && call.pgc === this.pgc && (cellN || this.cellN) === call.cellN;
@@ -328,14 +447,14 @@ export class DvdVM {
 
   // Keep pgN in step with cellN. Returns false when cellN ran off the PGC.
   syncProgram() {
-    if (this.cellN > this.pgc.nrCells) return false;
-    const map = this.pgc.programMap;
+    if (this.cellN > this.pgc!.nrCells) return false;
+    const map = this.pgc!.programMap;
     let pg = 1;
     while (pg < map.length && this.cellN >= map[pg]) pg++;
     this.pgN = pg;
     if (this.domain === Domain.VTS) {
       const ptts = this.vts.ptts[this.sprm[VTS_TTN] - 1] || [];
-      const part = ptts.findIndex((p) => p.pgcN === this.pgcN && p.pgN === pg);
+      const part = ptts.findIndex(p => p.pgcN === this.pgcN && p.pgN === pg);
       if (part >= 0) this.sprm[PTTN] = part + 1;
     }
     return true;
@@ -343,27 +462,27 @@ export class DvdVM {
 
   // ---- PGC state machine ---------------------------------------------------
 
-  playPGC() {
+  playPGC(): Link | PlayThis {
     this.pgN = 1;
     this.cellN = 0;
-    const link = this.evalCommands(this.pgc.pre);
+    const link = this.evalCommands(this.pgc!.pre);
     return link || this.playPG();
   }
 
   playPGCatPG() {
     this.cellN = 0;
-    const link = this.evalCommands(this.pgc.pre);
+    const link = this.evalCommands(this.pgc!.pre);
     return link || this.playPG();
   }
 
-  playPG() {
-    if (this.pgN > this.pgc.nrPrograms) return this.playPGCPost();
-    this.cellN = this.pgc.programMap[this.pgN - 1];
+  playPG(): Link | PlayThis {
+    if (this.pgN > this.pgc!.nrPrograms) return this.playPGCPost();
+    this.cellN = this.pgc!.programMap[this.pgN - 1];
     return this.playCell();
   }
 
-  playCell(resumeTime = null) {
-    if (this.cellN < 1 || this.cellN > this.pgc.nrCells) return this.playPGCPost();
+  playCell(resumeTime: number | null = null): Link | PlayThis {
+    if (this.cellN < 1 || this.cellN > this.pgc!.nrCells) return this.playPGCPost();
     // In a multi-angle block, play the cell of the chosen angle.
     this.cellN = this.angleCell();
     this.syncProgram();
@@ -371,9 +490,9 @@ export class DvdVM {
   }
 
   playCellPost() {
-    const cell = this.pgc.cells[this.cellN - 1];
+    const cell = this.pgc!.cells[this.cellN - 1];
     if (cell && cell.cmdNr) {
-      const cmd = this.pgc.cellCmds[cell.cmdNr - 1];
+      const cmd = this.pgc!.cellCmds[cell.cmdNr - 1];
       if (cmd) {
         const link = this.evalCommands([cmd]);
         if (link) return link;
@@ -386,18 +505,19 @@ export class DvdVM {
     return this.playCell();
   }
 
-  playPGCPost() {
-    const link = this.evalCommands(this.pgc.post);
+  playPGCPost(): Link | PlayThis {
+    const link = this.evalCommands(this.pgc!.post);
     if (link) return link;
-    if (this.pgc.nextPgcN) {
-      this.setPGCN(this.pgc.nextPgcN);
+    if (this.pgc!.nextPgcN) {
+      this.setPGCN(this.pgc!.nextPgcN);
       return this.playPGC();
     }
     return this.linkTo('Exit');
   }
 
   // Resolve a chain of links until the VM settles on a cell to play.
-  run(link) {
+  run(start: Link | PlayThis): Step {
+    let link: Link | PlayThis | Step = start;
     for (let guard = 0; guard < MAX_COMMANDS; guard++) {
       this.log(`link ${link.command} ${link.data1 ?? ''} ${link.data2 ?? ''} ${link.data3 ?? ''}`);
       link = this.processLink(link);
@@ -406,9 +526,9 @@ export class DvdVM {
     throw new Error('DVD VM: navigation command loop');
   }
 
-  processLink(link) {
-    const { command, data1, data2, data3 } = link;
-    const pgc = this.pgc;
+  processLink(link: Link | PlayThis): Link | PlayThis | Step {
+    const { command, data1, data2, data3 } = link as Link;
+    const pgc = this.pgc!;
     switch (command) {
       case 'PlayThis':
         this.stopped = false;
@@ -484,7 +604,13 @@ export class DvdVM {
         this.domain = Domain.VTS;
         this.vtsN = rsm.vtsN;
         this.setPGCN(rsm.pgcN);
-        [this.sprm[TTN], this.sprm[VTS_TTN], this.sprm[TT_PGCN], this.sprm[PTTN], this.sprm[HL_BTNN]] = rsm.regs;
+        [this.sprm[TTN], this.sprm[VTS_TTN], this.sprm[TT_PGCN], this.sprm[PTTN], this.sprm[HL_BTNN]] = rsm.regs as [
+          number,
+          number,
+          number,
+          number,
+          number,
+        ];
         if (data1) this.highlightedButton = data1;
         this.rsm = null;
         if (!rsm.cellN) {
@@ -530,7 +656,7 @@ export class DvdVM {
         this.domain = Domain.VTSM;
         if (data2) {
           this.sprm[VTS_TTN] = data2;
-          const tt = this.disc.vmg.titles.findIndex((t) => t.vtsN === this.vtsN && t.vtsTtn === data2);
+          const tt = this.disc.vmg.titles.findIndex(t => t.vtsN === this.vtsN && t.vtsTtn === data2);
           if (tt >= 0) this.sprm[TTN] = tt + 1;
         }
         this.setMenu(data3);
@@ -565,97 +691,150 @@ export class DvdVM {
 
   // ---- command interpreter -------------------------------------------------
 
-  reg(n) {
+  reg(n: number): number {
     return n & 0x80 ? this.sprm[n & 0x1f] : this.gprm[n & 0x0f];
   }
 
   // Run a command list. Returns a link if one of the commands jumped.
-  evalCommands(cmds) {
+  evalCommands(cmds: Uint8Array[]): Link | null {
     let i = 0;
     for (let total = 0; i < cmds.length && total < MAX_COMMANDS; total++) {
       const res = this.evalCommand(cmds[i]);
       if (res.link) return res.link;
       if (res.line === 256) break;
-      i = res.line > 0 ? res.line - 1 : i + 1;
+      i = res.line! > 0 ? res.line! - 1 : i + 1;
     }
     return null;
   }
 
-  evalCommand(bytes) {
+  evalCommand(bytes: Uint8Array): CommandResult {
     const bits = bitReader(bytes);
-    const regOrData = (imm, start) => (imm ? bits(start, 16) : this.reg(bits(start - 8, 8)));
-    const regOrData2 = (imm, start) => (imm ? bits(start - 1, 7) : this.gprm[bits(start - 4, 4)]);
+    const regOrData = (imm: number, start: number) => (imm ? bits(start, 16) : this.reg(bits(start - 8, 8)));
+    const regOrData2 = (imm: number, start: number) => (imm ? bits(start - 1, 7) : this.gprm[bits(start - 4, 4)]);
     const op = bits(54, 3);
     const if1 = () => !op || compare(op, this.reg(bits(39, 8)), regOrData(bits(55, 1), 31));
     const if2 = () => !op || compare(op, this.reg(bits(15, 8)), this.reg(bits(7, 8)));
     const if3 = () => !op || compare(op, this.reg(bits(47, 8)), regOrData(bits(55, 1), 15));
     const if4 = () => !op || compare(op, this.reg(bits(51, 4)), regOrData(bits(55, 1), 31));
 
-    const linkSubins = (cond) => {
+    const linkSubins = (cond: boolean) => {
       const name = LINK_SUBINS[bits(4, 5)];
       return cond && name ? { link: this.linkTo(name, bits(15, 6)) } : {};
     };
-    const linkIns = (cond) => {
+    const linkIns = (cond: boolean): CommandResult => {
       if (!cond) return {};
       switch (bits(51, 4)) {
-        case 1: return linkSubins(cond);
-        case 4: return { link: this.linkTo('LinkPGCN', bits(14, 15)) };
-        case 5: return { link: this.linkTo('LinkPTTN', bits(9, 10), bits(15, 6)) };
-        case 6: return { link: this.linkTo('LinkPGN', bits(6, 7), bits(15, 6)) };
-        case 7: return { link: this.linkTo('LinkCN', bits(7, 8), bits(15, 6)) };
-        default: return {};
+        case 1:
+          return linkSubins(cond);
+        case 4:
+          return { link: this.linkTo('LinkPGCN', bits(14, 15)) };
+        case 5:
+          return { link: this.linkTo('LinkPTTN', bits(9, 10), bits(15, 6)) };
+        case 6:
+          return { link: this.linkTo('LinkPGN', bits(6, 7), bits(15, 6)) };
+        case 7:
+          return { link: this.linkTo('LinkCN', bits(7, 8), bits(15, 6)) };
+        default:
+          return {};
       }
     };
-    const jumpIns = (cond) => {
+    const jumpIns = (cond: boolean): CommandResult => {
       if (!cond) return {};
       switch (bits(51, 4)) {
-        case 1: return { link: this.linkTo('Exit') };
-        case 2: return { link: this.linkTo('JumpTT', bits(22, 7)) };
-        case 3: return { link: this.linkTo('JumpVTS_TT', bits(22, 7)) };
-        case 5: return { link: this.linkTo('JumpVTS_PTT', bits(22, 7), bits(41, 10)) };
+        case 1:
+          return { link: this.linkTo('Exit') };
+        case 2:
+          return { link: this.linkTo('JumpTT', bits(22, 7)) };
+        case 3:
+          return { link: this.linkTo('JumpVTS_TT', bits(22, 7)) };
+        case 5:
+          return {
+            link: this.linkTo('JumpVTS_PTT', bits(22, 7), bits(41, 10)),
+          };
         case 6:
           switch (bits(23, 2)) {
-            case 0: return { link: this.linkTo('JumpSS_FP') };
-            case 1: return { link: this.linkTo('JumpSS_VMGM_MENU', bits(19, 4)) };
-            case 2: return { link: this.linkTo('JumpSS_VTSM', bits(31, 8), bits(39, 8), bits(19, 4)) };
-            default: return { link: this.linkTo('JumpSS_VMGM_PGC', bits(46, 15)) };
+            case 0:
+              return { link: this.linkTo('JumpSS_FP') };
+            case 1:
+              return { link: this.linkTo('JumpSS_VMGM_MENU', bits(19, 4)) };
+            case 2:
+              return {
+                link: this.linkTo('JumpSS_VTSM', bits(31, 8), bits(39, 8), bits(19, 4)),
+              };
+            default:
+              return { link: this.linkTo('JumpSS_VMGM_PGC', bits(46, 15)) };
           }
         case 8:
           switch (bits(23, 2)) {
-            case 0: return { link: this.linkTo('CallSS_FP', bits(31, 8)) };
-            case 1: return { link: this.linkTo('CallSS_VMGM_MENU', bits(19, 4), bits(31, 8)) };
-            case 2: return { link: this.linkTo('CallSS_VTSM', bits(19, 4), bits(31, 8)) };
-            default: return { link: this.linkTo('CallSS_VMGM_PGC', bits(46, 15), bits(31, 8)) };
+            case 0:
+              return { link: this.linkTo('CallSS_FP', bits(31, 8)) };
+            case 1:
+              return {
+                link: this.linkTo('CallSS_VMGM_MENU', bits(19, 4), bits(31, 8)),
+              };
+            case 2:
+              return {
+                link: this.linkTo('CallSS_VTSM', bits(19, 4), bits(31, 8)),
+              };
+            default:
+              return {
+                link: this.linkTo('CallSS_VMGM_PGC', bits(46, 15), bits(31, 8)),
+              };
           }
-        default: return {};
+        default:
+          return {};
       }
     };
-    const setOp = (setop, reg, reg2, data) => {
+    const setOp = (setop: number, reg: number, reg2: number, data: number) => {
       const g = this.gprm;
       switch (setop) {
-        case 1: g[reg] = data; break;
-        case 2: g[reg2] = g[reg]; g[reg] = data; break;
-        case 3: g[reg] = Math.min(0xffff, g[reg] + data); break;
-        case 4: g[reg] = Math.max(0, g[reg] - data); break;
-        case 5: g[reg] = Math.min(0xffff, g[reg] * data); break;
-        case 6: if (data) g[reg] = Math.floor(g[reg] / data); break;
-        case 7: if (data) g[reg] = g[reg] % data; break;
-        case 8: if (data) g[reg] = 1 + Math.floor(Math.random() * data); break;
-        case 9: g[reg] &= data; break;
-        case 10: g[reg] |= data; break;
-        case 11: g[reg] ^= data; break;
-        default: break;
+        case 1:
+          g[reg] = data;
+          break;
+        case 2:
+          g[reg2] = g[reg];
+          g[reg] = data;
+          break;
+        case 3:
+          g[reg] = Math.min(0xffff, g[reg] + data);
+          break;
+        case 4:
+          g[reg] = Math.max(0, g[reg] - data);
+          break;
+        case 5:
+          g[reg] = Math.min(0xffff, g[reg] * data);
+          break;
+        case 6:
+          if (data) g[reg] = Math.floor(g[reg] / data);
+          break;
+        case 7:
+          if (data) g[reg] = g[reg] % data;
+          break;
+        case 8:
+          if (data) g[reg] = 1 + Math.floor(Math.random() * data);
+          break;
+        case 9:
+          g[reg] &= data;
+          break;
+        case 10:
+          g[reg] |= data;
+          break;
+        case 11:
+          g[reg] ^= data;
+          break;
+        default:
+          break;
       }
     };
-    const set1 = (cond) => {
+    const set1 = (cond: boolean) => {
       const data = regOrData(bits(60, 1), 31);
       if (cond) setOp(bits(59, 4), bits(35, 4), bits(19, 4), data);
     };
-    const set2 = (cond) => {
+    const set2 = (cond: boolean) => {
       const data = regOrData(bits(60, 1), 47);
       if (cond) setOp(bits(59, 4), bits(51, 4), bits(35, 4), data);
     };
-    const systemSet = (cond) => {
+    const systemSet = (cond: boolean) => {
       const imm = bits(60, 1);
       switch (bits(59, 4)) {
         case 1: // SetSTN
@@ -681,13 +860,18 @@ export class DvdVM {
     };
 
     switch (bits(63, 3)) {
-      case 0: { // special: nop, goto, break
+      case 0: {
+        // special: nop, goto, break
         const cond = if1();
         switch (bits(51, 4)) {
-          case 1: return { line: cond ? bits(7, 8) : 0 };
-          case 2: return { line: cond ? 256 : 0 };
-          case 3: return { line: cond ? bits(7, 8) : 0 }; // SetTmpPML: parental checks always pass
-          default: return { line: 0 };
+          case 1:
+            return { line: cond ? bits(7, 8) : 0 };
+          case 2:
+            return { line: cond ? 256 : 0 };
+          case 3:
+            return { line: cond ? bits(7, 8) : 0 }; // SetTmpPML: parental checks always pass
+          default:
+            return { line: 0 };
         }
       }
       case 1:

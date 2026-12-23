@@ -17,7 +17,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
 
 def nav_pack(start_ptm, end_ptm, vob_id, cell_id, buttons=0):
-    """A NAV pack, as in test/nav.test.js."""
+    """A NAV pack, as in test/nav.test.ts."""
     b = bytearray(SECTOR)
     b[0:4] = b"\x00\x00\x01\xba"
     b[14:18] = b"\x00\x00\x01\xbb"

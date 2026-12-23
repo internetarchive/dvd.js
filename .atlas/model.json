@@ -8,11 +8,11 @@
     { "id": "uploaders", "kind": "actor", "name": "Uploaders", "summary": "People preparing a disc for streaming" },
     { "id": "dvdjs", "kind": "system", "name": "dvd.js", "summary": "Plays archive.org DVD images, menus included", "children": [
       { "id": "browser", "kind": "container", "name": "Browser player", "summary": "Runs the disc and plays its video", "children": [
-        { "id": "playback", "name": "Playback", "summary": "Plays cells, draws menu buttons, switches tracks", "paths": ["src/player.js"] },
-        { "id": "vm", "name": "Virtual machine", "summary": "Runs disc commands and picks the next cell", "paths": ["src/vm.js"] },
-        { "id": "timeline", "name": "Disc timeline", "summary": "Places every cell on the mp4 timeline", "paths": ["src/disc.js"] },
-        { "id": "formats", "name": "Disc formats", "summary": "Reads IFO files, NAV packs and subpictures", "paths": ["src/ifo.js", "src/nav.js"] },
-        { "id": "source", "name": "Disc source", "summary": "Finds and fetches the disc's files", "paths": ["src/archive.js"] }
+        { "id": "playback", "name": "Playback", "summary": "Plays cells, draws menu buttons, switches tracks", "paths": ["src/player.ts"] },
+        { "id": "vm", "name": "Virtual machine", "summary": "Runs disc commands and picks the next cell", "paths": ["src/vm.ts"] },
+        { "id": "timeline", "name": "Disc timeline", "summary": "Places every cell on the mp4 timeline", "paths": ["src/disc.ts"] },
+        { "id": "formats", "name": "Disc formats", "summary": "Reads IFO files, NAV packs and subpictures", "paths": ["src/ifo.ts", "src/nav.ts"] },
+        { "id": "source", "name": "Disc source", "summary": "Finds and fetches the disc's files", "paths": ["src/archive.ts", "src/archive-types.ts"] }
       ]},
       { "id": "tools", "kind": "container", "name": "Tools", "summary": "Prepare a disc and serve it locally", "children": [
         { "id": "derive", "name": "Make derivatives", "summary": "Builds one mp4 per VOB, in Node or Python", "paths": ["tools/make-derivatives.mjs", "tools/make_derivatives.py"] },
@@ -34,10 +34,10 @@
     { "from": "uploaders", "to": "ext-archive", "label": "uploads" }
   ],
   "notes": {
-    "test/archive.test.js": "Picks the right mp4 for each VOB.",
-    "test/ifo.test.js": "IFO parsing: times, titles, audio stream ids.",
-    "test/nav.test.js": "NAV packs, subpicture decoding, menu scanning.",
-    "test/vm.test.js": "VM commands and menu-to-title jumps.",
+    "test/archive.test.ts": "Picks the right mp4 for each VOB.",
+    "test/ifo.test.ts": "IFO parsing: times, titles, audio stream ids.",
+    "test/nav.test.ts": "NAV packs, subpicture decoding, menu scanning.",
+    "test/vm.test.ts": "VM commands and menu-to-title jumps.",
     "test/test_make_derivatives.py": "Python derivative tool matches the Node one."
   }
 }

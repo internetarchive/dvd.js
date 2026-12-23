@@ -95,8 +95,8 @@
       </footer>
     </main>
     <script type="module">
-      import { ArchiveSource, UrlSource } from './src/archive.js';
-      import { DvdPlayer } from './src/player.js';
+      import { ArchiveSource, UrlSource } from './src/archive.ts';
+      import { DvdPlayer } from './src/player.ts';
 
       const params = new URLSearchParams(location.search);
       const container = document.getElementById('player');
@@ -127,7 +127,7 @@
               small.append(link);
               title.append(small);
             }
-            const { Disc } = await import('./src/disc.js');
+            const { Disc } = await import('./src/disc.ts');
             player.load(await Disc.open(source));
             window.dvdPlayer = player;
           })

@@ -1,8 +1,9 @@
-// Puts the demo, which is plain static files, in ghpages/.
+// Adds what the Pages site serves beside the built demo in ghpages/: the atlas
+// at /atlas/.
 //
 //   node tools/ghpages.mjs
 
 import { cpSync, writeFileSync } from 'node:fs';
 
-for (const path of ['index.html', 'dvd.css', 'src', 'atlas']) cpSync(path, `ghpages/${path}`, { recursive: true });
+cpSync('atlas', 'ghpages/atlas', { recursive: true });
 writeFileSync('ghpages/.nojekyll', '');

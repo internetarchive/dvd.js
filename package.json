@@ -37,13 +37,15 @@
     "./dvd.css"
   ],
   "scripts": {
+    "dev": "vite",
     "build": "vite build && tsc -p tsconfig.build.json",
+    "build:demo": "vite build --config vite.config.demo.ts",
     "lint": "eslint . && prettier \"**/*.ts\" --check",
     "format": "eslint . --fix && prettier \"**/*.ts\" --write",
     "typecheck": "tsc --noEmit",
     "test": "vitest run && python3 -m unittest discover -s test",
-    "serve": "node tools/serve.mjs",
-    "ghpages:build": "node tools/ghpages.mjs",
+    "serve": "pnpm run build:demo && node tools/serve.mjs dist-demo",
+    "ghpages:build": "vite build --config vite.config.demo.ts --outDir ghpages && node tools/ghpages.mjs",
     "prepack": "pnpm run build"
   },
   "devDependencies": {

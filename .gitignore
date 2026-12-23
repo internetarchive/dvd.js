@@ -4,6 +4,7 @@ node_modules/
 __pycache__/
 .claude/worktrees/
 dist/
+dist-demo/
 coverage/
 *.tsbuildinfo
 

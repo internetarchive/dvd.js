@@ -2,15 +2,19 @@
 // Static file server for local development. Unlike `python -m http.server`
 // it answers Range requests, which <video> needs to seek.
 //
-//   node tools/serve.mjs [port]
+//   node tools/serve.mjs [directory] [port]
+//
+// The directory defaults to the repository root.
 
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const port = Number(process.argv[2]) || 8000;
+const args = process.argv.slice(2);
+const port = Number(args.find((a) => Number(a))) || 8000;
+const dir = args.find((a) => !Number(a));
+const root = dir ? resolve(dir) : resolve(fileURLToPath(new URL('..', import.meta.url)));
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
