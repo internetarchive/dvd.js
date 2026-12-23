@@ -1,0 +1,13 @@
+atlas/
+.atlas/
+coverage/
+dist/
+pnpm-lock.yaml
+
+# Hand-formatted files that Prettier leaves alone
+src/**/*.js
+test/**/*.js
+tools/
+index.html
+dvd.css
+README.md

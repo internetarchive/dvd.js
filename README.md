@@ -23,6 +23,23 @@ between them or turn subtitles off. See
 No build step and no dependencies: `index.html` loads the ES modules in `src/`
 directly, so the repository can be served as is (for example from GitHub Pages).
 
+## Using it as a package
+
+    pnpm add @internetarchive/dvd.js
+
+```js
+import { ArchiveSource, DvdPlayer } from '@internetarchive/dvd.js';
+import '@internetarchive/dvd.js/dvd.css';
+
+const source = await ArchiveSource.open('BigBuckBunny', null, 'dvdjs-big-buck-bunny-demo');
+await DvdPlayer.create(document.querySelector('#player'), source);
+```
+
+To release, set the version in `package.json` and publish a GitHub release
+whose tag is that version. CI publishes it to npm. A version with a suffix
+(`0.1.0-alpha.0`) must be marked as a prerelease and goes to the `alpha` tag.
+Any other version must be a commit on `main` and goes to `latest`.
+
 ## How it works
 
 1. The item's file list comes from `https://archive.org/metadata/<identifier>`.
@@ -137,8 +154,14 @@ stored before it.
 
 ## Running it locally
 
-    node tools/serve.mjs            # http://localhost:8000/
-    npm test
+Needs Node 24 or later, pnpm and Python 3.
+
+    pnpm install
+    pnpm serve                      # http://localhost:8000/
+    pnpm test                       # Vitest and the Python tests
+    pnpm lint
+    pnpm typecheck
+    pnpm build                      # ES modules and .d.ts files in dist/
 
 `tools/serve.mjs` is a small static server that answers Range requests
 (`python -m http.server` doesn't, and video can't seek without them).
@@ -150,7 +173,7 @@ To make the mp4s for a disc (needs ffmpeg, and 7z or bsdtar for images):
 `tools/make_derivatives.py` is the same tool in Python (3.8 or later,
 standard library only), for running where Node isn't, such as a deriver. It
 takes the same arguments and writes the same files: its ffmpeg commands and
-its output are identical to the Node version's, which `npm test` checks on a
+its output are identical to the Node version's, which `pnpm test` checks on a
 small made-up disc.
 
     python3 tools/make_derivatives.py <disc image | VIDEO_TS dir> <out dir>

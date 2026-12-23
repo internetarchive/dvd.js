@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { audioStreamId, parseDvdTime, parseVMG, parseVTS } from '../src/ifo.js';
 import { buildPGC, buildVMG, buildVTS } from './helpers.js';
 

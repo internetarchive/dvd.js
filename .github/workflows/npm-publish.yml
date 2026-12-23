@@ -1,0 +1,63 @@
+# Publish to npm whenever a release/prerelease is published
+name: Publish release to npm
+on:
+  release:
+    types: [published]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+          cache: pnpm
+
+      - name: Check the tag against package.json
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "${TAG_NAME#v}" != "$version" ]; then
+            echo "::error::Tag $TAG_NAME does not match package.json version $version"
+            exit 1
+          fi
+          case "$version" in
+            *-*) suffixed=true ;;
+            *) suffixed=false ;;
+          esac
+          if [ "$suffixed" != "$PRERELEASE" ]; then
+            echo "::error::Version $version: only a version with a suffix is a prerelease"
+            exit 1
+          fi
+
+      - name: Check a final release is on main
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ "$PRERELEASE" != "true" ] && ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::A final release must be a commit on main"
+            exit 1
+          fi
+
+      - run: pnpm install --frozen-lockfile
+      # The tests also use python3, which the Ubuntu runner has.
+      - run: pnpm test
+      # Publish with npm (not pnpm) so npm provenance / trusted publishing works.
+      - env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ "$PRERELEASE" = "true" ]; then
+            npm publish --provenance --tag alpha
+          else
+            npm publish --provenance
+          fi
