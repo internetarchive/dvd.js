@@ -4,7 +4,7 @@
 
 import { Disc } from './disc.js';
 import { decodeSpu, paletteToRgb, parseSubtitles } from './nav.ts';
-import { Domain, DvdVM } from './vm.js';
+import { Domain, DvdVM } from './vm.ts';
 
 const END_EPSILON = 0.02; // a cell is over this close to its end
 const STILL_EPSILON = 0.05; // stop this early to hold a cell's last frame

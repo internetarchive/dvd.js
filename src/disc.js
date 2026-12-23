@@ -8,7 +8,7 @@
 // also read as a stream while the disc plays: their NAV packs give exact times
 // and the button tables, and their subpictures give the button highlights.
 
-import { Domain } from './vm.js';
+import { Domain } from './vm.ts';
 import { audioStreamId, parseVMG, parseVTS } from './ifo.ts';
 import { VobScanner, decodeSpu } from './nav.ts';
 

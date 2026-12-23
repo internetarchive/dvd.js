@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { parseVMG, parseVTS } from '../src/ifo.ts';
-import { Domain, DvdVM } from '../src/vm.js';
+import { Domain, DvdVM } from '../src/vm.ts';
 import { buildPGC, buildVMG, buildVTS, cmd } from './helpers.js';
 
 // A two-title disc with a main menu, wired the way dvdauthor does it:

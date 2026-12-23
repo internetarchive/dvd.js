@@ -11,4 +11,4 @@ export {
   scanVob,
 } from './nav.ts';
 export { DvdPlayer } from './player.js';
-export { Domain, DvdVM } from './vm.js';
+export { Domain, DvdVM } from './vm.ts';
