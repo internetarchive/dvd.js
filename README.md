@@ -41,9 +41,18 @@ with the atlas at `atlas/`, which works from any directory. CI publishes `main`'
 to GitHub Pages and each pull request's under `pr/`. The demo is not part of the
 npm package.
 
-## Using it as a package
+## Usage
 
-    pnpm add @internetarchive/dvd.js
+    pnpm add @internetarchive/dvd.js@alpha
+
+The package is ES modules with TypeScript declarations and no runtime
+dependencies.
+
+### Minimal example
+
+```html
+<div id="player"></div>
+```
 
 ```js
 import { ArchiveSource, DvdPlayer } from '@internetarchive/dvd.js';
@@ -52,6 +61,81 @@ import '@internetarchive/dvd.js/dvd.css';
 const source = await ArchiveSource.open('BigBuckBunny', null, 'dvdjs-big-buck-bunny-demo');
 await DvdPlayer.create(document.querySelector('#player'), source);
 ```
+
+The player fills its container's width. Importing a `.css` file needs a
+bundler; without one, link `dvd.css` from the page.
+
+### In a web component
+
+A page's stylesheets don't reach into a shadow root, so the root has to adopt
+the player's. `@internetarchive/dvd.js/styles` has it two ways: `styleSheet()`,
+a `CSSStyleSheet` for `adoptedStyleSheets`, and `cssText`, the same text as a
+string. Both are `dvd.css`, and importing them touches no DOM.
+
+```js
+import { ArchiveSource, DvdPlayer } from '@internetarchive/dvd.js';
+import { styleSheet } from '@internetarchive/dvd.js/styles';
+
+class DvdViewer extends HTMLElement {
+  async connectedCallback() {
+    this.style.display = 'block';
+    const root = this.shadowRoot ?? this.attachShadow({ mode: 'open' });
+    root.adoptedStyleSheets = [styleSheet()];
+
+    const player = new DvdPlayer(root);
+    const request = new AbortController();
+    this.shown = { player, request };
+    player.addEventListener('error', e => console.warn(e.detail.error));
+    try {
+      const source = await ArchiveSource.open(this.getAttribute('item'), null, null, { signal: request.signal });
+      await player.open(source);
+    } catch (err) {
+      if (!request.signal.aborted) console.warn(err);
+    }
+  }
+
+  disconnectedCallback() {
+    this.shown.request.abort();
+    this.shown.player.destroy();
+  }
+}
+customElements.define('dvd-viewer', DvdViewer);
+```
+
+A Lit element can list the text in its styles instead:
+
+```js
+static styles = [unsafeCSS(cssText), css`:host { display: block; }`];
+```
+
+and hand the player an element it has rendered, or its `renderRoot`.
+
+Use an open shadow root: in a closed one the Audio, Subtitles and Angle lists
+close as soon as they open.
+
+### Events
+
+A player is an `EventTarget`, and its events are `CustomEvent`s. Add listeners
+before `open()` to hear about the loading.
+
+```js
+const player = new DvdPlayer(container);
+player.addEventListener('ready', e => console.log(e.detail.disc));
+player.addEventListener('titlechange', e => console.log('title', e.detail.title));
+player.addEventListener('error', e => console.warn(e.detail.error));
+await player.open(source);
+```
+
+The full list is under [Player](#player).
+
+### Destroy
+
+Call `player.destroy()` when the player's place in the page goes away. It stops
+playback, timers and requests, lets go of the video files and removes the
+player from its container. A destroyed player stays destroyed: make a new one.
+
+dvd.js is GPL-2.0-or-later, and is a modified fork: see
+[About this fork](#about-this-fork) and [License](#license).
 
 ## Host API
 
@@ -130,10 +214,6 @@ requests and removes the player from the page.
 | `notice` | `{ message }` | a passing message is shown to the viewer |
 | `error` | `{ error }` | the disc couldn't be opened or played |
 
-In a shadow root, put `dvd.css` in the root too, since a page's styles don't
-reach into it. Use an open shadow root: in a closed one the Audio, Subtitles
-and Angle lists close as soon as they open.
-
 ### Using the layers alone
 
 Each of these can be imported on its own, and none touches the DOM when
@@ -147,6 +227,7 @@ imported.
 | `@internetarchive/dvd.js/disc` | the disc model, `Disc.open(source, { signal })` and `disc.destroy()` |
 | `@internetarchive/dvd.js/sources` | `ArchiveSource`, `UrlSource`, `HttpError` |
 | `@internetarchive/dvd.js/player` | `DvdPlayer` |
+| `@internetarchive/dvd.js/styles` | `dvd.css` as `cssText` and `styleSheet()` |
 
 `Disc` works outside a browser when every mp4 it has to measure has a
 `duration`, or the source has `probeDuration`.
@@ -318,6 +399,7 @@ which `pnpm dev` serves at its root, and open
 | `src/errors.ts` | `HttpError` |
 | `src/download.ts` | Whole-file downloads with a size limit |
 | `src/player.ts` | The player UI |
+| `src/styles.ts` | `dvd.css` as a module |
 | `demo/` | The demo page |
 | `tools/make-derivatives.mjs` | Makes the per-VOB mp4s with ffmpeg, and the audio, subtitle and button files |
 | `tools/make_derivatives.py` | The same, in Python |
