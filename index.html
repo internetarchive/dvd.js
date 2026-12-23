@@ -129,7 +129,6 @@
             }
             const { Disc } = await import('./src/disc.ts');
             player.load(await Disc.open(source));
-            window.dvdPlayer = player;
           })
           .catch((err) => player.fail(err));
       }

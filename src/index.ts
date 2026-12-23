@@ -10,8 +10,14 @@ export {
   type Extras,
   type ExtrasEntry,
   type ExtrasManifest,
+  type Fetch,
   type Mp4,
+  type Mp4Item,
+  type ArchiveSourceOptions,
+  type FromFilesOptions,
+  type SourceOptions,
 } from './archive.ts';
+export { HttpError } from './errors.ts';
 export {
   Disc,
   type AudioTrack,
@@ -59,5 +65,5 @@ export {
   type SubtitleUnit,
   type Vobu,
 } from './nav.ts';
-export { DvdPlayer, type DvdPlayerOptions } from './player.ts';
+export { DvdPlayer, type DvdPlayerEventDetails, type DvdPlayerEventMap, type DvdPlayerOptions } from './player.ts';
 export { Domain, DvdVM, type CellStep, type Step, type VmDisc, type VmOptions } from './vm.ts';
