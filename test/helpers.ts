@@ -13,6 +13,7 @@ export interface CellSpec {
   vobId?: number;
   cellId?: number;
   blockMode?: number;
+  cmdNr?: number; // 1-based index into the PGC's cell commands
 }
 
 export interface PgcSpec {
@@ -20,7 +21,13 @@ export interface PgcSpec {
   pre?: string[];
   post?: string[];
   next?: number;
+  prev?: number;
+  goUp?: number;
+  still?: number;
   time?: number;
+  cellCmds?: string[];
+  programs?: number[]; // the first cell of each program
+  palette?: [y: number, cr: number, cb: number][];
 }
 
 export interface SrpSpec {
@@ -29,32 +36,50 @@ export interface SrpSpec {
 }
 
 // One PGC as raw bytes. cells: [{ time (BCD u32), first, last, still, vobId, cellId }]
-export function buildPGC({ cells = [], pre = [], post = [], next = 0, time = 0 }: PgcSpec = {}) {
+export function buildPGC({
+  cells = [],
+  pre = [],
+  post = [],
+  next = 0,
+  prev = 0,
+  goUp = 0,
+  still = 0,
+  time = 0,
+  cellCmds = [],
+  programs = [1],
+  palette = [],
+}: PgcSpec = {}) {
   const cmdOff = 0xec;
-  const cmdLen = 8 + (pre.length + post.length) * 8;
+  const cmdLen = 8 + (pre.length + post.length + cellCmds.length) * 8;
   const pgmOff = cmdOff + cmdLen;
-  const cellOff = pgmOff + 2;
+  const cellOff = pgmOff + programs.length + (programs.length % 2);
   const posOff = cellOff + cells.length * 24;
   const u8 = new Uint8Array(posOff + cells.length * 4);
   const dv = new DataView(u8.buffer);
-  dv.setUint8(2, cells.length ? 1 : 0);
+  dv.setUint8(2, cells.length ? programs.length : 0);
   dv.setUint8(3, cells.length);
   dv.setUint32(4, time);
   dv.setUint16(0x9c, next);
+  dv.setUint16(0x9e, prev);
+  dv.setUint16(0xa0, goUp);
+  dv.setUint8(0xa3, still);
+  palette.forEach((colour, i) => u8.set(colour, 0xa4 + i * 4 + 1));
   dv.setUint16(0xe4, cmdOff);
   dv.setUint16(cmdOff, pre.length);
   dv.setUint16(cmdOff + 2, post.length);
-  [...pre, ...post].forEach((c, i) => u8.set(cmd(c), cmdOff + 8 + i * 8));
+  dv.setUint16(cmdOff + 4, cellCmds.length);
+  [...pre, ...post, ...cellCmds].forEach((c, i) => u8.set(cmd(c), cmdOff + 8 + i * 8));
   if (cells.length) {
     dv.setUint16(0xe6, pgmOff);
     dv.setUint16(0xe8, cellOff);
     dv.setUint16(0xea, posOff);
-    dv.setUint8(pgmOff, 1);
+    u8.set(programs, pgmOff);
   }
   cells.forEach((cell, i) => {
     const c = cellOff + i * 24;
     dv.setUint8(c, ((cell.blockMode || 0) << 6) | ((cell.blockMode ? 1 : 0) << 4)); // an angle block
     dv.setUint8(c + 2, cell.still || 0);
+    dv.setUint8(c + 3, cell.cmdNr || 0);
     dv.setUint32(c + 4, cell.time || 0);
     dv.setUint32(c + 8, cell.first || 0);
     dv.setUint32(c + 20, cell.last || 0);
@@ -159,17 +184,29 @@ export function buildVMG({
   );
 }
 
-// pgcs: title PGCs [{ bytes }]; one title (and one part) per PGC
-export function buildVTS({ pgcs, menus = [] }: { pgcs: SrpSpec[]; menus?: SrpSpec[] }) {
-  const ptt = new Uint8Array(8 + pgcs.length * 8);
+// pgcs: title PGCs [{ bytes }]. ptts: the chapters of each title; without it
+// there is one title (of one chapter) per PGC.
+export function buildVTS({
+  pgcs,
+  menus = [],
+  ptts = pgcs.map((_, i) => [[i + 1, 1]]),
+}: {
+  pgcs: SrpSpec[];
+  menus?: SrpSpec[];
+  ptts?: number[][][]; // title -> chapter -> [pgcN, pgN]
+}) {
+  const ptt = new Uint8Array(8 + ptts.length * 4 + ptts.flat().length * 4);
   const pdv = new DataView(ptt.buffer);
-  pdv.setUint16(0, pgcs.length);
+  pdv.setUint16(0, ptts.length);
   pdv.setUint32(4, ptt.length - 1);
-  pgcs.forEach((_, i) => {
-    const off = 8 + pgcs.length * 4 + i * 4;
+  let off = 8 + ptts.length * 4;
+  ptts.forEach((parts, i) => {
     pdv.setUint32(8 + i * 4, off);
-    pdv.setUint16(off, i + 1);
-    pdv.setUint16(off + 2, 1);
+    for (const [pgcN, pgN] of parts) {
+      pdv.setUint16(off, pgcN!);
+      pdv.setUint16(off + 2, pgN!);
+      off += 4;
+    }
   });
   const tables: Table[] = [
     [0xc8, ptt],

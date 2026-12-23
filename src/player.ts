@@ -1314,13 +1314,19 @@ export class DvdPlayer extends EventTarget {
     const n = this.vm.highlightedButton;
     const button = state.hli.buttons[n - 1];
     this.flash = n;
+    const { paused } = this;
     this.paused = false;
     clearTimeout(this.flashTimer);
     this.flashTimer = setTimeout(() => {
       this.flash = null;
     }, ACTION_FLASH);
     const time = this.inTitle ? this.cellTime() : null;
-    this.go(() => this.vm.activateButton(button.cmd, time));
+    const went = this.go(() => this.vm.activateButton(button.cmd, time));
+    // A button that goes nowhere leaves its picture on screen: play that on.
+    if (!went && paused && this.current && !this.still) {
+      this.message(null); // the Play prompt, if autoplay was refused
+      this.resumeVideo(this.current);
+    }
   }
 
   pointer(event: MouseEvent, click: boolean) {
