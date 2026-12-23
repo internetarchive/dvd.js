@@ -41,6 +41,11 @@ async function get(url, signal) {
 // mp4Identifier names a second item to take the mp4s from, for discs whose
 // own item doesn't have them (yet).
 export class ArchiveSource {
+  /**
+   * @param {string} identifier
+   * @param {string | null} [imageName]
+   * @param {string | null} [mp4Identifier]
+   */
   static async open(identifier, imageName = null, mp4Identifier = null) {
     const load = async (id) => {
       const meta = await (await get(`${ARCHIVE}/metadata/${encodeURIComponent(id)}`)).json();
