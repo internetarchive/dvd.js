@@ -172,9 +172,9 @@ Needs Node 24 or later, pnpm and Python 3.
     pnpm build:demo                 # the demo page in dist-demo/
 
 `tools/serve.mjs` is a small static server that answers Range requests
-(`python -m http.server` doesn't, and video can't seek without them). To play
-local files with it, pass `videots=` and `mp4=` URLs that it serves, or use
-`pnpm dev`, which serves the repository itself.
+(`python -m http.server` doesn't, and video can't seek without them). `pnpm
+serve` uses it on the built demo in `dist-demo/`. To play local files (see
+below), use `pnpm dev`, which serves the repository itself.
 
 To make the mp4s for a disc (needs Node 24, ffmpeg, and 7z or bsdtar for
 images):
@@ -260,7 +260,9 @@ To pull in upstream changes:
     git merge upstream/main
 
 Upstream's `src/*.js` and `test/*.js` files are `.ts` here. Git's rename
-detection carries upstream's edits over to the renamed files.
+detection usually carries upstream's edits over to the renamed files. Where a
+file has changed too much for that, the merge reports a modify/delete conflict,
+and the edit has to be ported by hand.
 
 ## License
 
