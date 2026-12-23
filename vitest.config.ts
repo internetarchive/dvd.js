@@ -9,6 +9,12 @@ export default defineConfig({
   optimizeDeps: { entries: [] },
   test: {
     restoreMocks: true,
+    coverage: {
+      // Every source file, including any that no test imports.
+      include: ['src/**'],
+      reporter: ['lcov', 'text-summary', 'html'],
+      enabled: true,
+    },
     projects: [
       {
         extends: true,
