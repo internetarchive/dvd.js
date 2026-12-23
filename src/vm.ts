@@ -527,7 +527,7 @@ export class DvdVM {
   }
 
   processLink(link: Link | PlayThis): Link | PlayThis | Step {
-    const { command, data1 = 0, data2 = 0, data3 = 0 } = link;
+    const { command, data1, data2, data3 } = link as Link;
     const pgc = this.pgc!;
     switch (command) {
       case 'PlayThis':

@@ -107,7 +107,7 @@ export class DvdPlayer {
   drawn: string | null;
   volume: number;
   muted: boolean;
-  tracks!: Tracks;
+  tracks: Tracks;
   audioTrack: AudioTrack | null;
   altUrl: string | null;
   failedAudio: Set<string>;
