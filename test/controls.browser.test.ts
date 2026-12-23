@@ -4,7 +4,9 @@
 // data, so the tests set the time a video is at.
 
 import { afterEach, assert, beforeEach, test, vi } from 'vitest';
+import { page } from 'vitest/browser';
 import { DvdPlayer } from '../src/player.ts';
+import { styleSheet } from '../src/styles.ts';
 import '../dvd.css';
 import { BUTTONS, RichSource, SET_G1, sidecar, type RichSpec } from './rich-disc.ts';
 import { navPack, spuUnit, type ButtonSpec } from './vob.ts';
@@ -620,4 +622,49 @@ test('a button that goes nowhere after autoplay was refused clears the Play mess
   player.activate();
   await settle();
   assert.deepEqual([player.paused, player.current!.paused, player.banner.hidden], [false, false, true]);
+});
+
+test('a menu’s popup stays inside a player of any width, its long labels wrapping', async () => {
+  const player = await inTitle();
+  // a narrow player on a wide page, in a shadow root
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  await page.viewport(1280, 900);
+  const host = document.body.appendChild(document.createElement('div'));
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.adoptedStyleSheets = [styleSheet()];
+  shadow.append(player.root);
+  player.root.style.marginTop = '300px';
+
+  const menus = [...player.root.querySelectorAll<HTMLElement>('.dvd-menu:not([hidden])')];
+  assert.ok(menus.length >= 2);
+  const long = 'English director’s commentary with the whole production team (AC-3 5.1 surround)';
+  for (const menu of menus) menu.querySelector('.dvd-popup button')!.textContent = long;
+
+  for (let size = 240; size <= 1200; size += 20) {
+    player.root.style.width = `${size}px`;
+    const outer = player.root.getBoundingClientRect();
+    for (const menu of menus) {
+      menu.querySelector('button')!.click();
+      const popup = menu.querySelector<HTMLElement>('.dvd-popup')!;
+      const box = popup.getBoundingClientRect();
+      const where = `${menu.textContent!.slice(0, 20)} at ${size}px`;
+      assert.ok(box.width > 0 && box.left >= outer.left && box.right <= outer.right, where);
+      assert.ok(box.top >= outer.top && box.bottom <= outer.bottom, where);
+      assert.ok(popup.scrollWidth <= popup.clientWidth, where);
+      menu.querySelector('button')!.click();
+    }
+  }
+
+  // an open popup follows the player as it narrows
+  player.root.style.width = '900px';
+  menus[0].querySelector('button')!.click();
+  player.root.style.width = '240px';
+  const popup = menus[0].querySelector<HTMLElement>('.dvd-popup')!;
+  await vi.waitFor(() => {
+    const outer = player.root.getBoundingClientRect();
+    const box = popup.getBoundingClientRect();
+    assert.ok(box.left >= outer.left && box.right <= outer.right);
+  });
+  await page.viewport(width, height);
 });
