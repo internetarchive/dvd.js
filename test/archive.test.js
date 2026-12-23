@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, vi } from 'vitest';
-import { ArchiveSource } from '../src/archive.js';
+import { ArchiveSource } from '../src/archive.ts';
 
 const file = (name, source = 'original') => ({ name, source });
 

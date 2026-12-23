@@ -1,6 +1,6 @@
 // The package's public entry point.
 
-export { ArchiveSource, UrlSource } from './archive.js';
+export { ArchiveSource, UrlSource } from './archive.ts';
 export { Disc } from './disc.js';
 export { audioStreamId, parseDvdTime, parseVMG, parseVTS } from './ifo.ts';
 export {
