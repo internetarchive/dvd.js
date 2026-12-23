@@ -600,3 +600,24 @@ test('over a title, an arrow goes to another button rather than seeking', async 
   assert.equal(player.vm.highlightedButton, 2);
   assert.deepEqual([player.step!.cellN, player.position()], [1, 0]);
 });
+
+test('a paused menu plays again when a button goes nowhere', async () => {
+  const player = await inMenu();
+  player.togglePause();
+  assert.equal(player.current!.paused, true);
+  player.select(2); // only sets a register
+  player.activate();
+  await settle();
+  assert.equal(player.vm.gprm[1], 7);
+  assert.deepEqual([player.paused, player.current!.paused], [false, false]);
+});
+
+test('a button that goes nowhere after autoplay was refused clears the Play message', async () => {
+  vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new DOMException('no', 'NotAllowedError'));
+  const player = await inMenu();
+  assert.equal(player.paused, true);
+  player.select(2);
+  player.activate();
+  await settle();
+  assert.deepEqual([player.paused, player.current!.paused, player.banner.hidden], [false, false, true]);
+});
