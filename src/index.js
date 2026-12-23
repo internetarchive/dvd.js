@@ -10,5 +10,5 @@ export {
   parseSubtitles,
   scanVob,
 } from './nav.ts';
-export { DvdPlayer } from './player.js';
+export { DvdPlayer } from './player.ts';
 export { Domain, DvdVM } from './vm.ts';

@@ -14,6 +14,11 @@ export default defineConfig(
       '@typescript-eslint/no-unsafe-function-type': 'warn',
       '@typescript-eslint/no-unused-vars': 'warn',
       '@typescript-eslint/no-explicit-any': 'warn',
+      // `this.go(a) || this.go(b)` tries a second way when the first goes nowhere.
+      '@typescript-eslint/no-unused-expressions': [
+        'error',
+        { allowShortCircuit: true },
+      ],
       '@typescript-eslint/consistent-type-imports': [
         'error',
         {
