@@ -1,6 +1,6 @@
 // Modified by the Internet Archive, 2026-12. See README.md.
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { MenuScan } from '../src/disc.ts';
 import {
   SUBTITLE_MAGIC,
@@ -321,4 +321,56 @@ test('parseSubtitles groups a sidecar file by stream, in time order', () => {
     [[0.1, [9]]],
   );
   assert.throws(() => parseSubtitles(new Uint8Array(16)), /subtitle file/);
+});
+
+test('a subpicture that cannot be decoded is no highlight, and is tried once', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const button = { x1: 0, x2: 9, y1: 0, y2: 9, up: 1, down: 1, left: 1, right: 1, cmd: [0, 0, 0, 0, 0, 0, 0, 0] };
+  for (const size of [0, 1]) {
+    const scan = new MenuScan();
+    scan.push(navPack({ startPtm: 0, endPtm: 45000, vobId: 1, cellId: 1, buttons: [button] }));
+    scan.push(pesPack(0xbd, [0, size], 0x20));
+    assert.equal(scan.stateAt('1:1', 0)!.spu, null);
+    assert.equal(scan.stateAt('1:1', 0)!.spu, null);
+  }
+  assert.equal(warn.mock.calls.length, 2);
+});
+
+test('scanners stop retaining when the budget they share runs out', () => {
+  const budget = { vobus: 3, spuBytes: 100 };
+  const nav = navPack({ startPtm: 0, endPtm: 45000, vobId: 1, cellId: 1 });
+  const first = new VobScanner(budget);
+  first.push(nav);
+  first.push(pesPack(0xbd, spuUnit(), 0x20)); // fits
+  first.push(pesPack(0xbd, spuUnit(), 0x20)); // does not
+  assert.equal(first.spus.get(0x20)!.length, 1);
+  assert.equal(first.full, false);
+  const second = new VobScanner(budget);
+  for (let i = 0; i < 4; i++) second.push(nav);
+  assert.deepEqual([second.vobus.length, second.full], [2, true]);
+});
+
+test('a full scan stops reading', async () => {
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull: c => c.enqueue(navPack({ startPtm: 0, endPtm: 45000, vobId: 1, cellId: 1 })),
+    cancel: () => {
+      cancelled = true;
+    },
+  });
+  const scan = new MenuScan({ vobus: 2, spuBytes: 0 });
+  await scan.run(stream, Infinity);
+  assert.deepEqual([scan.scanner.vobus.length, scan.complete, cancelled], [2, false, true]);
+});
+
+test('a unit is retained at its declared size, not with the rest of its pack', () => {
+  const scanner = new VobScanner();
+  scanner.push(pesPack(0xbd, [0, 2, ...Array<number>(1000).fill(0)], 0x20));
+  assert.equal(scanner.spus.get(0x20)![0].data.buffer.byteLength, 2);
+});
+
+test('a subtitle file has a limited number of units', () => {
+  const file = new Uint8Array(8 + 200001 * 7);
+  file.set([...SUBTITLE_MAGIC].map(c => c.charCodeAt(0)));
+  assert.throws(() => parseSubtitles(file), /Too many units/);
 });

@@ -206,6 +206,14 @@ function parsePts(u8: Uint8Array, off: number) {
   );
 }
 
+// What scanners may still retain between them.
+export interface ScanBudget {
+  vobus: number;
+  spuBytes: number;
+}
+
+const SPU_OVERHEAD = 64; // counted per unit, so that empty units aren't free
+
 // Incremental VOB scanner: push() bytes as they arrive (any chunk size). It
 // keeps only what the player needs: the VOBUs (NAV packs) in file order and
 // the reassembled subpicture units of each SPU stream.
@@ -213,10 +221,14 @@ export class VobScanner {
   vobus: Vobu[];
   spus: Map<number, SpuUnit[]>;
   sectors: number;
+  full: boolean; // the budget has no room for another VOBU
+  private budget: ScanBudget;
   private partial: Map<number, PartialSpu>;
   private carry: Uint8Array | null;
 
-  constructor() {
+  constructor(budget: ScanBudget = { vobus: Infinity, spuBytes: Infinity }) {
+    this.budget = budget;
+    this.full = false;
     this.vobus = [];
     this.spus = new Map(); // stream -> [{ pts, data, vobu }]
     this.sectors = 0; // sectors consumed so far
@@ -225,6 +237,7 @@ export class VobScanner {
   }
 
   push(chunk: Uint8Array) {
+    if (this.full) return;
     let u8 = chunk;
     if (this.carry) {
       u8 = new Uint8Array(this.carry.length + chunk.length);
@@ -233,7 +246,7 @@ export class VobScanner {
       this.carry = null;
     }
     let off = 0;
-    for (; off + SECTOR <= u8.length; off += SECTOR) this.pack(u8, off);
+    for (; off + SECTOR <= u8.length && !this.full; off += SECTOR) this.pack(u8, off);
     if (off < u8.length) this.carry = u8.slice(off);
   }
 
@@ -242,6 +255,11 @@ export class VobScanner {
     if (!isStartCode(u8, off, 0xba)) return;
     const nav = parseNavPack(u8, off);
     if (nav) {
+      if (this.budget.vobus <= 0) {
+        this.full = true;
+        return;
+      }
+      this.budget.vobus--;
       this.vobus.push({
         sector,
         hasVideo: false,
@@ -267,7 +285,7 @@ export class VobScanner {
     p += 9 + u8[p + 8];
     const stream = u8[p++];
     if (vobu && stream >= 0x80 && stream <= 0xa7) heard(stream); // AC-3, DTS, LPCM
-    if (stream < 0x20 || stream > 0x3f) return;
+    if (stream < 0x20 || stream > 0x3f || end <= p) return;
     let cur = this.partial.get(stream);
     if (!cur) {
       if (end - p < 2) return;
@@ -283,6 +301,9 @@ export class VobScanner {
     cur.chunks.push(u8.slice(p, end));
     cur.have += end - p;
     if (cur.have < cur.size) return;
+    this.partial.delete(stream);
+    if (cur.size + SPU_OVERHEAD > this.budget.spuBytes) return;
+    this.budget.spuBytes -= cur.size + SPU_OVERHEAD;
     const data = new Uint8Array(cur.have);
     let o = 0;
     for (const c of cur.chunks) {
@@ -290,8 +311,7 @@ export class VobScanner {
       o += c.length;
     }
     if (!this.spus.has(stream)) this.spus.set(stream, []);
-    this.spus.get(stream)!.push({ pts: cur.pts, data: data.subarray(0, cur.size), vobu: cur.vobu });
-    this.partial.delete(stream);
+    this.spus.get(stream)!.push({ pts: cur.pts, data: data.slice(0, cur.size), vobu: cur.vobu });
   }
 }
 
@@ -421,11 +441,15 @@ export function decodeSpu(data: Uint8Array): Spu {
 // stream id (u8), start in ms (u32), length (u16), the unit.
 export const SUBTITLE_MAGIC = 'DVDJSSP1';
 
+const MAX_SUBTITLE_UNITS = 200000; // far more than one VOB's streams hold
+
 export function parseSubtitles(u8: Uint8Array) {
   if (String.fromCharCode(...u8.subarray(0, 8)) !== SUBTITLE_MAGIC) throw new Error('Not a dvd.js subtitle file');
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   const streams = new Map<number, SubtitleUnit[]>(); // stream id -> [{ time, data }], by time
+  let units = 0;
   for (let p = 8; p + 7 <= u8.length;) {
+    if (++units > MAX_SUBTITLE_UNITS) throw new Error('Too many units in a dvd.js subtitle file');
     const stream = dv.getUint8(p);
     const time = dv.getUint32(p + 1) / 1000;
     const length = dv.getUint16(p + 5);

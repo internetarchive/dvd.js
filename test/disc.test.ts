@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test, vi } from 'vitest';
 import { Disc } from '../src/disc.ts';
 import { FakeSource, ifoFiles } from './disc-fixture.ts';
+import { buildCADT, buildVMG, buildVTS, buildPGC } from './helpers.ts';
 
 test('a disc loads outside a browser when the source knows the durations', async () => {
   assert.equal(typeof document, 'undefined');
@@ -83,4 +84,70 @@ test('a failed load aborts the requests still in flight', async () => {
   };
   await assert.rejects(Disc.open(source), /no/);
   assert.equal(signal!.aborted, true);
+});
+
+test('a cell no PGC times is guessed from the VOBUs in its sectors, in any order', async () => {
+  const vts = buildVTS({ pgcs: [{ bytes: buildPGC() }] });
+  const dv = new DataView(vts.buffer);
+  dv.setUint32(0xe0, 3);
+  vts.set(buildCADT([{ cellId: 1 }, { cellId: 2 }]), 3 * 2048); // sectors 0-99 and 100-199
+  const admap = [150, 0, 99, 100, 50, 200];
+  const table = vts.length - 1024;
+  const padded = new Uint8Array(5 * 2048);
+  padded.set(vts.subarray(0, table));
+  const view = new DataView(padded.buffer);
+  view.setUint32(0xe4, 4);
+  view.setUint32(4 * 2048, 4 + admap.length * 4 - 1);
+  admap.forEach((s, i) => view.setUint32(4 * 2048 + 4 + i * 4, s));
+  const source = new FakeSource();
+  source.readFile = async name => (name === 'VIDEO_TS.IFO' ? buildVMG({}) : padded);
+  const disc = await Disc.open(source);
+  assert.deepEqual(
+    [...disc.sets.get('VTS:1')!.cells.values()],
+    [
+      { start: 0, end: 1.5 },
+      { start: 1.5, end: 2.5 },
+    ],
+  );
+});
+
+// Two title sets with menus as well as the main menu; streams stay open until
+// they are ended.
+class ThreeMenus extends FakeSource {
+  opened: string[] = [];
+  end = new Map<string, () => void>();
+  override async readFile(name: string) {
+    if (name === 'VIDEO_TS.IFO') {
+      const vmg = buildVMG({ nrTitleSets: 2 });
+      new DataView(vmg.buffer).setUint32(0xc0, 1);
+      return vmg;
+    }
+    const vts = buildVTS({ pgcs: [] });
+    new DataView(vts.buffer).setUint32(0xc0, 1);
+    return vts;
+  }
+  override async openStream(name: string) {
+    this.opened.push(name);
+    return new ReadableStream<Uint8Array>({
+      start: c => {
+        this.end.set(name, () => c.close());
+      },
+    });
+  }
+}
+
+test('menus are read one at a time, and the one on screen at once', async () => {
+  const source = new ThreeMenus();
+  const disc = await Disc.open(source);
+  const settle = () => new Promise(resolve => setTimeout(resolve));
+  await settle();
+  assert.deepEqual(source.opened, ['VIDEO_TS.VOB']);
+  disc.scanSet(disc.sets.get('VTSM:2')!);
+  disc.scanSet(disc.sets.get('VTSM:2')!);
+  await settle();
+  assert.deepEqual(source.opened, ['VIDEO_TS.VOB', 'VTS_02_0.VOB']);
+  source.end.get('VIDEO_TS.VOB')!();
+  await settle();
+  assert.deepEqual(source.opened, ['VIDEO_TS.VOB', 'VTS_02_0.VOB', 'VTS_01_0.VOB']);
+  disc.destroy();
 });

@@ -4,6 +4,7 @@
 // over the video from the highlight data in the menu VOB.
 
 import type { DiscSource } from './archive.ts';
+import { readCapped } from './download.ts';
 import { HttpError } from './errors.ts';
 import {
   Disc,
@@ -75,7 +76,7 @@ interface Timeline {
 }
 
 // A subtitle unit, decoded the first time it is wanted.
-type Subtitle = SubtitleUnit & { spu?: Spu };
+type Subtitle = SubtitleUnit & { spu?: Spu | null }; // null: it can't be decoded
 
 // One entry of a popup list.
 type Choice<V> = [value: V, label: string, available: boolean, chosen: boolean];
@@ -91,6 +92,7 @@ const AUDIO_DRIFT = 0.2; // seconds a separate audio track may be off the video
 const AUDIO_WAIT = 3; // let the video catch up when the audio is ahead by less than this
 const AUDIO_LEAD_MAX = 2; // most a seek of the audio track aims ahead of the video
 const SUBTITLE_MAX = 20; // seconds a subtitle with no end time stays up
+const MAX_SUBTITLE_BYTES = 128 * 1024 * 1024; // one VOB's subtitle file
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string | null, text?: string) {
   const node = document.createElement(tag);
@@ -206,12 +208,13 @@ export class DvdPlayer extends EventTarget {
     this.menus = '';
     this.build(container);
     const frame = () => {
+      // Asked for first, so that an exception can't stop the drawing for good;
+      // destroy() cancels it.
+      this.frame = requestAnimationFrame(frame);
       this.tick();
       this.syncAudio();
       this.draw();
       this.refresh();
-      // an event listener may have destroyed the player during this frame
-      if (!this.destroyed) this.frame = requestAnimationFrame(frame);
     };
     this.frame = requestAnimationFrame(frame);
   }
@@ -596,7 +599,7 @@ export class DvdPlayer extends EventTarget {
       }
       const cell = step as CellStep;
       const set = this.disc.setFor(cell);
-      if (set) this.disc.scanTitle(set);
+      if (set) this.disc.scanSet(set);
       const segments = set ? this.disc.segments(set, cell.position) : [];
       if (segments.length) {
         this.playCell(cell, set!, segments);
@@ -955,7 +958,7 @@ export class DvdPlayer extends EventTarget {
     try {
       const res = await (source.fetch ? source.fetch(url, { signal }) : fetch(url, { signal }));
       if (!res.ok) throw new HttpError(res.status, res.statusText, url);
-      return parseSubtitles(new Uint8Array(await res.arrayBuffer()));
+      return parseSubtitles(await readCapped(res, MAX_SUBTITLE_BYTES, url));
     } catch (err) {
       if (!signal.aborted) console.warn('dvd.js: could not load subtitles:', err);
       return new Map<number, SubtitleUnit[]>();
@@ -1152,9 +1155,16 @@ export class DvdPlayer extends EventTarget {
     }
     if (found < 0) return null;
     const unit = this.subs[found];
-    unit.spu ??= decodeSpu(unit.data);
+    if (unit.spu === undefined) {
+      try {
+        unit.spu = decodeSpu(unit.data);
+      } catch (err) {
+        console.warn('dvd.js: bad subtitle:', err);
+        unit.spu = null;
+      }
+    }
     const { spu } = unit;
-    if (!spu.pixels || (this.subStream.forcedOnly && !spu.forced)) return null;
+    if (!spu?.pixels || (this.subStream.forcedOnly && !spu.forced)) return null;
     const start = unit.time + spu.startDelay / 90000;
     const stop = unit.time + (spu.stopDelay === null ? SUBTITLE_MAX : spu.stopDelay / 90000);
     return time >= start && time < stop ? unit : null;

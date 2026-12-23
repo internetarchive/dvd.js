@@ -313,3 +313,27 @@ test('a disc restarted as it stops is neither closed nor stopped', async () => {
   await tick();
   assert.deepEqual(events, ['pause', 'menuopen', 'play']);
 });
+
+test('an exception while drawing a frame does not stop the next one', async () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback));
+  const { player } = make();
+  vi.spyOn(player, 'draw').mockImplementation(() => {
+    throw new Error('bad frame');
+  });
+  assert.throws(() => frames[0](0), /bad frame/);
+  assert.equal(frames.length, 2);
+});
+
+test('a subtitle that cannot be decoded is skipped, and is tried once', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { player } = await started();
+  await toTitle(player);
+  await vi.waitFor(() => assert.ok(player.subs));
+  player.subs = [{ time: 0, data: new Uint8Array(1) }];
+  player.video = player.current;
+  player.incoming = null;
+  assert.equal(player.subtitleAt(), null);
+  assert.equal(player.subtitleAt(), null);
+  assert.equal(warn.mock.calls.length, 1);
+});
