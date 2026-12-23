@@ -21,6 +21,7 @@ import type {
   ArchiveSourceOptions,
   FromFilesOptions,
 } from './archive-types.ts';
+import { readCapped } from './download.ts';
 import { HttpError } from './errors.ts';
 
 export type { Mp4, Extras, DiscSource, ArchiveFile, ArchiveMetadata, Mp4Item, ExtrasEntry, ExtrasManifest };
@@ -29,6 +30,11 @@ export { HttpError };
 
 const ARCHIVE = 'https://archive.org';
 const IMAGE_NAME = /\.(iso|cdr|img|udf)$/i;
+// An IFO is a few hundred KB at most; this is room for a VOBU address map
+// with an entry for every sector of a dual-layer disc.
+const MAX_IFO_BYTES = 32 * 1024 * 1024;
+const MAX_EXTRAS_BYTES = 1024 * 1024; // extras.json
+const STREAM_ID = /^[0-9a-f]{2}$/;
 
 // files.xml lengths are either seconds ("647.42") or clock times ("10:47").
 function parseLength(length: string | number | undefined) {
@@ -51,7 +57,10 @@ function extrasFor(
   if (!entry) return null;
   return {
     main: entry.main || null,
-    audio: new Map((entry.audio || []).map(id => [id, audioUrl(`${base}.audio-${id}.m4a`)])),
+    // the ids go into file names, so only real stream ids are taken
+    audio: new Map(
+      (entry.audio || []).filter(id => STREAM_ID.test(id)).map(id => [id, audioUrl(`${base}.audio-${id}.m4a`)]),
+    ),
     subsUrl: entry.subs ? subsUrl(`${base}.spu.bin`) : null,
   };
 }
@@ -61,13 +70,23 @@ function fetcher(custom?: Fetch): Fetch {
   return custom ? (url, init) => custom(url, init) : (url, init) => globalThis.fetch(url, init);
 }
 
+async function json<T>(res: Response, url: string): Promise<T> {
+  return JSON.parse(new TextDecoder().decode(await readCapped(res, MAX_EXTRAS_BYTES, url))) as T;
+}
+
 async function get(fetch: Fetch, url: string, signal?: AbortSignal) {
   const res = await fetch(url, { signal });
   if (!res.ok) throw new HttpError(res.status, res.statusText, url);
   return res;
 }
 
-const encodePath = (name: string) => name.split('/').map(encodeURIComponent).join('/');
+// A "." or ".." segment would take a URL somewhere other than where it says.
+function checkPath(name: string) {
+  if (name.split('/').some(part => part === '.' || part === '..')) throw new Error(`Bad file name: ${name}`);
+  return name;
+}
+
+const encodePath = (name: string) => checkPath(name).split('/').map(encodeURIComponent).join('/');
 
 // A DVD image inside an archive.org item. The IFOs and menu VOBs are read
 // straight out of the image (archive.org serves the files inside an ISO), and
@@ -97,7 +116,7 @@ export class ArchiveSource implements DiscSource {
     const fetch = fetcher(options.fetch);
     const baseUrl = options.baseUrl ?? ARCHIVE;
     const load = async (id: string): Promise<ArchiveMetadata> => {
-      const url = `${baseUrl.replace(/\/+$/, '')}/metadata/${encodeURIComponent(id)}`;
+      const url = `${baseUrl.replace(/\/+$/, '')}/metadata/${encodeURIComponent(checkPath(id))}`;
       const meta = await (await get(fetch, url, options.signal)).json();
       if (!meta.files) throw new Error(`archive.org has no item "${id}"`);
       return meta;
@@ -157,16 +176,16 @@ export class ArchiveSource implements DiscSource {
     this.baseUrl = (options.baseUrl ?? ARCHIVE).replace(/\/+$/, '');
     this.fetch = fetcher(options.fetch);
     this.title = meta.metadata?.title || identifier;
-    this.link = `${this.baseUrl}/details/${encodeURIComponent(identifier)}`;
+    this.link = `${this.baseUrl}/details/${encodeURIComponent(checkPath(identifier))}`;
   }
 
   fileUrl(name: string, identifier = this.identifier) {
-    return `${this.baseUrl}/download/${encodeURIComponent(identifier)}/${encodePath(name)}`;
+    return `${this.baseUrl}/download/${encodeURIComponent(checkPath(identifier))}/${encodePath(name)}`;
   }
 
   // Like fileUrl, but readable by fetch() from another origin (no Range).
   corsUrl(name: string, identifier = this.identifier) {
-    return `${this.baseUrl}/cors/${encodeURIComponent(identifier)}/${encodePath(name)}`;
+    return `${this.baseUrl}/cors/${encodeURIComponent(checkPath(identifier))}/${encodePath(name)}`;
   }
 
   // Files called `leaf` in an item, in any directory. Items with several
@@ -181,11 +200,12 @@ export class ArchiveSource implements DiscSource {
   }
 
   discUrl(name: string) {
-    return `${this.fileUrl(this.image)}/${encodeURIComponent(`VIDEO_TS/${name}`)}`;
+    return `${this.fileUrl(this.image)}/${encodeURIComponent(checkPath(`VIDEO_TS/${name}`))}`;
   }
 
   async readFile(name: string, signal?: AbortSignal) {
-    return new Uint8Array(await (await get(this.fetch, this.discUrl(name), signal)).arrayBuffer());
+    const url = this.discUrl(name);
+    return readCapped(await get(this.fetch, url, signal), MAX_IFO_BYTES, url);
   }
 
   async openStream(name: string, signal?: AbortSignal) {
@@ -240,8 +260,9 @@ export class ArchiveSource implements DiscSource {
     let manifest = this.manifests.get(key);
     // A request made under another signal may be aborted by its owner.
     if (!manifest || manifest.signal !== signal) {
-      const promise = get(this.fetch, this.corsUrl(path('extras.json'), identifier), signal)
-        .then(res => res.json() as Promise<ExtrasManifest>)
+      const url = this.corsUrl(path('extras.json'), identifier);
+      const promise = get(this.fetch, url, signal)
+        .then(res => json<ExtrasManifest>(res, url))
         .catch(err => {
           if (signal?.aborted) {
             if (this.manifests.get(key)?.promise === promise) this.manifests.delete(key);
@@ -280,29 +301,39 @@ export class UrlSource implements DiscSource {
     this.fetch = fetcher(options.fetch);
   }
 
+  private videoTsUrl(name: string) {
+    return `${this.videoTs}/${checkPath(name)}`;
+  }
+
   async readFile(name: string, signal?: AbortSignal) {
-    return new Uint8Array(await (await get(this.fetch, `${this.videoTs}/${name}`, signal)).arrayBuffer());
+    const url = this.videoTsUrl(name);
+    return readCapped(await get(this.fetch, url, signal), MAX_IFO_BYTES, url);
   }
 
   async openStream(name: string, signal?: AbortSignal) {
-    return (await get(this.fetch, `${this.videoTs}/${name}`, signal)).body!;
+    return (await get(this.fetch, this.videoTsUrl(name), signal)).body!;
+  }
+
+  private mp4DirUrl(name: string) {
+    return `${this.mp4Dir}/${checkPath(name)}`;
   }
 
   async mp4(base: string, signal?: AbortSignal) {
-    const url = `${this.mp4Dir}/${base}.mp4`;
+    const url = this.mp4DirUrl(`${base}.mp4`);
     const res = await this.fetch(url, { method: 'HEAD', signal });
     return res.ok ? { url, duration: null, derivative: false } : null;
   }
 
   async openNav(base: string, signal?: AbortSignal) {
-    const res = await this.fetch(`${this.mp4Dir}/${base}.nav.bin`, { signal });
+    const res = await this.fetch(this.mp4DirUrl(`${base}.nav.bin`), { signal });
     return res.ok ? res.body : null;
   }
 
   async extras(base: string, signal?: AbortSignal) {
     if (!this.manifest || this.manifest.signal !== signal) {
-      const promise = this.fetch(`${this.mp4Dir}/extras.json`, { signal })
-        .then(res => (res.ok ? (res.json() as Promise<ExtrasManifest>) : null))
+      const url = this.mp4DirUrl('extras.json');
+      const promise = this.fetch(url, { signal })
+        .then(res => (res.ok ? json<ExtrasManifest>(res, url) : null))
         .catch(err => {
           if (!signal?.aborted) return null;
           if (this.manifest?.promise === promise) this.manifest = undefined;
@@ -310,7 +341,7 @@ export class UrlSource implements DiscSource {
         });
       this.manifest = { signal, promise };
     }
-    const url = (name: string) => `${this.mp4Dir}/${name}`;
+    const url = (name: string) => this.mp4DirUrl(name);
     return extrasFor(await this.manifest.promise, base, url, url);
   }
 }

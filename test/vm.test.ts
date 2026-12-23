@@ -248,3 +248,24 @@ test('multi-angle blocks: angle 0, next/previous cell, and two blocks in a row',
   assert.equal(where(vm.activateButton(linkPrevC)), `${Domain.VTS} 1/3`);
   assert.equal(where(vm.activateButton(linkPrevC)), `${Domain.VTS} 1/1`);
 });
+
+test('PGCs with nothing to play that chain in a circle are a loop, not a stack overflow', () => {
+  const d = disc();
+  const empty = d.vts[1].pgcit[0].pgc;
+  Object.assign(empty, { nrPrograms: 0, nrCells: 0, post: [], nextPgcN: 1 });
+  d.vmg.firstPlayPgc = null;
+  assert.throws(() => new DvdVM(d).start(), /command loop/);
+});
+
+test('links and commands share one budget for each entry point', () => {
+  const d = disc();
+  d.vmg.firstPlayPgc = null;
+  // 100 commands, the last of which is LinkTopPGC: fine by either count alone
+  d.vts[1].pgcit[0].pgc.pre = [...Array.from({ length: 99 }, () => cmd('0000000000000000')), cmd('2001000000000009')];
+  const vm = new DvdVM(d);
+  let run = 0;
+  const real = vm.evalCommand.bind(vm);
+  vm.evalCommand = bytes => (run++, real(bytes));
+  assert.throws(() => vm.start(), /command loop/);
+  assert.ok(run <= 100000, String(run));
+});

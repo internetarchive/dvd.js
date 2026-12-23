@@ -1,8 +1,8 @@
 // Modified by the Internet Archive, 2026-12. See README.md.
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { audioStreamId, parseDvdTime, parseVMG, parseVTS } from '../src/ifo.ts';
-import { buildPGC, buildVMG, buildVTS } from './helpers.ts';
+import { audioStreamId, ifoBudget, parseDvdTime, parseVMG, parseVTS } from '../src/ifo.ts';
+import { buildCADT, buildPGC, buildVMG, buildVTS } from './helpers.ts';
 
 test('parseDvdTime reads BCD times at the disc frame rate', () => {
   assert.equal(parseDvdTime(0x00000000), 0);
@@ -78,4 +78,110 @@ test('audioStreamId adds the stream number to the base for the format', () => {
   assert.equal(audioStreamId({ format: 'lpcm' }, 0x8100), 0xa1);
   assert.equal(audioStreamId({ format: 'mpeg1' }, 0x8000), 0xc0);
   assert.equal(audioStreamId({ format: 'dts' }, 0x8200), 0x8a);
+});
+
+// A VTS with one title PGC, and the byte offset of each of its tables.
+function oneTitle(pre: string[] = []) {
+  const u8 = buildVTS({ pgcs: [{ bytes: buildPGC({ pre }) }] });
+  const dv = new DataView(u8.buffer);
+  return { u8, dv, ptt: dv.getUint32(0xc8) * 2048, pgcit: dv.getUint32(0xcc) * 2048 };
+}
+
+test('a PGC has at most 128 commands, all inside the file', () => {
+  const nop = '0000000000000000';
+  assert.equal(parseVTS(oneTitle(Array(128).fill(nop)).u8).pgcit[0].pgc.pre.length, 128);
+  assert.throws(() => parseVTS(oneTitle(Array(129).fill(nop)).u8), /129 commands/);
+  const short = oneTitle([nop]);
+  const table = short.pgcit + 16 + 0xec;
+  assert.throws(() => parseVTS(short.u8.subarray(0, table + 12)), /command table goes past/);
+});
+
+test('the number of PGCs and language units is limited', () => {
+  const many = oneTitle();
+  many.dv.setUint16(many.pgcit, 10001);
+  assert.throws(() => parseVTS(many.u8), /10001 PGCs/);
+  const vmg = buildVMG({ menus: [{ bytes: buildPGC() }] });
+  const dv = new DataView(vmg.buffer);
+  dv.setUint16(dv.getUint32(0xc8) * 2048, 101);
+  assert.throws(() => parseVMG(vmg), /101 language units/);
+});
+
+test('there are at most 99 title sets', () => {
+  assert.equal(parseVMG(buildVMG({ nrTitleSets: 99 })).nrTitleSets, 99);
+  assert.throws(() => parseVMG(buildVMG({ nrTitleSets: 100 })), /100 title sets/);
+});
+
+test('the chapter table is limited, and out-of-order offsets are tolerated', () => {
+  const titles = oneTitle();
+  titles.dv.setUint16(titles.ptt, 100);
+  assert.throws(() => parseVTS(titles.u8), /100 titles/);
+  const parts = oneTitle();
+  parts.dv.setUint32(parts.ptt + 4, 12 + 1000 * 4 - 1);
+  assert.throws(() => parseVTS(parts.u8), /1000 chapters/);
+  const order = buildVTS({ pgcs: [{ bytes: buildPGC() }, { bytes: buildPGC() }] });
+  const dv = new DataView(order.buffer);
+  dv.setUint32(dv.getUint32(0xc8) * 2048 + 12, 8);
+  assert.deepEqual(parseVTS(order).ptts[0], []);
+});
+
+test.each([
+  [0xd8, 'cell address table'],
+  [0xdc, 'VOBU address map'],
+])('a table longer than the file is rejected (%s)', (field, name) => {
+  const { u8, dv } = oneTitle();
+  const sector = 3;
+  dv.setUint32(field, sector);
+  const table = buildCADT([{ cellId: 1 }]);
+  u8.set(table, sector * 2048);
+  // the length is at 4 in a cell address table, at 0 in an address map
+  dv.setUint32(sector * 2048 + (field === 0xd8 ? 4 : 0), 9000);
+  assert.throws(() => parseVTS(u8), new RegExp(name));
+});
+
+test('pointers to one PGC share it, and a disc’s PGCs are limited together', () => {
+  const nop = '0000000000000000';
+  const { u8, dv, pgcit } = oneTitle([nop, nop]);
+  dv.setUint16(pgcit, 2);
+  dv.setUint32(pgcit + 20, dv.getUint32(pgcit + 12)); // the same PGC again
+  const budget = ifoBudget();
+  const before = budget.entries;
+  const [a, b] = parseVTS(u8, budget).pgcit;
+  assert.strictEqual(a.pgc, b.pgc);
+  // two commands and one chapter, two search pointers and the PGC itself
+  assert.equal(before - budget.entries, 2 + 1 + 2 + 16);
+  assert.throws(() => parseVTS(u8, { entries: 20 }), /too many entries/);
+});
+
+test('there are at most 99 titles', () => {
+  const titles = Array(100).fill({ vtsN: 1, vtsTtn: 1 });
+  assert.throws(() => parseVMG(buildVMG({ titles })), /100 titles/);
+});
+
+test('cell addresses, chapters and empty PGCs count against the disc’s budget', () => {
+  const { u8, dv } = oneTitle();
+  u8.set(buildCADT([{ cellId: 1 }, { cellId: 2 }]), 3 * 2048);
+  dv.setUint32(0xd8, 3);
+  dv.setUint32(0xe0, 3); // the same table, parsed twice
+  const budget = ifoBudget();
+  const before = budget.entries;
+  parseVTS(u8, budget);
+  // the PGC, its search pointer, its chapter, and two addresses twice
+  assert.equal(before - budget.entries, 16 + 1 + 1 + 4);
+  assert.throws(() => parseVTS(u8, { entries: before - budget.entries - 1 }), /too many entries/);
+});
+
+test('a chapter table read over and over runs out of budget', () => {
+  const u8 = new Uint8Array(2048 + 8 + 99 * 4 + 999 * 4 + 16);
+  const dv = new DataView(u8.buffer);
+  u8.set([...'DVDVIDEO-VTS'].map(c => c.charCodeAt(0)));
+  dv.setUint32(0xc8, 1);
+  dv.setUint16(2048, 99);
+  const first = 8 + 99 * 4;
+  // offsets alternate, so every other title has the same 999 chapters
+  for (let i = 0; i < 99; i++) dv.setUint32(2048 + 8 + i * 4, i % 2 ? first + 999 * 4 : first);
+  dv.setUint32(2048 + 4, first + 999 * 4 - 1);
+  const budget = ifoBudget();
+  assert.throws(() => {
+    for (let set = 0; set < 99; set++) parseVTS(u8, budget);
+  }, /too many entries/);
 });

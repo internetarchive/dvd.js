@@ -46,12 +46,7 @@ test('extras come from the extras.json beside the mp4', async () => {
   const fetched: unknown[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
     fetched.push(url);
-    return {
-      ok: true,
-      json: async () => ({
-        VTS_01_1: { main: '80', audio: ['81'], subs: true },
-      }),
-    } as Response;
+    return Response.json({ VTS_01_1: { main: '80', audio: ['81'], subs: true } });
   });
   const extras = await s.extras('VTS_01_1');
   assert.deepEqual(fetched, ['https://archive.org/cors/extra/dvdjs/extras.json']);
@@ -173,4 +168,38 @@ test('an aborted extras request is asked again next time', async () => {
   await assert.rejects(s.extras('VTS_01_1', AbortSignal.abort()), { name: 'AbortError' });
   assert.equal((await s.extras('VTS_01_1'))!.main, '80');
   assert.equal(calls, 2);
+});
+
+test.each(['../a.iso', 'a/./b.iso', 'a/..'])('a "." or ".." segment is refused (%s)', name => {
+  const s = source([]);
+  assert.throws(() => s.fileUrl(name), /Bad file name/);
+  assert.throws(() => s.corsUrl(name), /Bad file name/);
+  assert.throws(() => s.fileUrl('a.iso', '..'), /Bad file name/);
+  assert.throws(() => s.discUrl(name), /Bad file name/);
+});
+
+test('UrlSource refuses them too, and extras ids that are not stream ids are dropped', async () => {
+  const fetch = async () => Response.json({ VTS_01_1: { audio: ['81', '../../x', '%2e%2e'] } });
+  const local = new UrlSource('ts', 'mp4', { fetch });
+  await assert.rejects(local.readFile('../x'), /Bad file name/);
+  await assert.rejects(local.mp4('..\u002fx'), /Bad file name/);
+  assert.deepEqual([...(await local.extras('VTS_01_1'))!.audio.keys()], ['81']);
+});
+
+test('an IFO over the size limit is not downloaded whole', async () => {
+  let cancelled = false;
+  const big = () =>
+    new Response(
+      new ReadableStream({
+        pull: c => c.enqueue(new Uint8Array(1024 * 1024)),
+        cancel: () => {
+          cancelled = true;
+        },
+      }),
+    );
+  await assert.rejects(new UrlSource('ts', 'mp4', { fetch: async () => big() }).readFile('a.IFO'), /larger than/);
+  assert.equal(cancelled, true);
+  const declared = async () => new Response('x', { headers: { 'content-length': '99999999999' } });
+  await assert.rejects(new UrlSource('ts', 'mp4', { fetch: declared }).readFile('a.IFO'), /larger than/);
+  assert.equal((await new UrlSource('ts', 'mp4', { fetch: async () => new Response('ab') }).readFile('a')).length, 2);
 });

@@ -193,7 +193,8 @@ A disc never uses files from another disc's directory.
 
 ### Buttons
 
-A menu VOB can be hundreds of megabytes, and a menu's buttons can't be used
+The menu VOBs are read one at a time, except that a menu that comes on screen
+is read at once. A menu VOB can be hundreds of megabytes, and a menu's buttons can't be used
 until the player has read as far as that menu. So `tools/make-derivatives.mjs`
 also writes `VTS_01_0.nav.bin` next to `VTS_01_0.mp4`: the VOB's NAV packs
 and subpicture packs and nothing else, a few megabytes at most. The player
@@ -315,6 +316,7 @@ which `pnpm dev` serves at its root, and open
 | `src/archive.ts` | archive.org item access (and plain URLs for local use) |
 | `src/archive-types.ts` | The types of `src/archive.ts`, `DiscSource` among them |
 | `src/errors.ts` | `HttpError` |
+| `src/download.ts` | Whole-file downloads with a size limit |
 | `src/player.ts` | The player UI |
 | `demo/` | The demo page |
 | `tools/make-derivatives.mjs` | Makes the per-VOB mp4s with ffmpeg, and the audio, subtitle and button files |

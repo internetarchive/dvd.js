@@ -1,6 +1,6 @@
 // Modified by the Internet Archive, 2026-12. See README.md.
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { MenuScan } from '../src/disc.ts';
 import {
   SUBTITLE_MAGIC,
@@ -321,4 +321,161 @@ test('parseSubtitles groups a sidecar file by stream, in time order', () => {
     [[0.1, [9]]],
   );
   assert.throws(() => parseSubtitles(new Uint8Array(16)), /subtitle file/);
+});
+
+test('a subpicture that cannot be decoded is no highlight, and is tried once', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const button = { x1: 0, x2: 9, y1: 0, y2: 9, up: 1, down: 1, left: 1, right: 1, cmd: [0, 0, 0, 0, 0, 0, 0, 0] };
+  for (const size of [0, 1]) {
+    const scan = new MenuScan();
+    scan.push(navPack({ startPtm: 0, endPtm: 45000, vobId: 1, cellId: 1, buttons: [button] }));
+    scan.push(pesPack(0xbd, [0, size], 0x20));
+    assert.equal(scan.stateAt('1:1', 0)!.spu, null);
+    assert.equal(scan.stateAt('1:1', 0)!.spu, null);
+  }
+  assert.equal(warn.mock.calls.length, 2);
+});
+
+test('scanners stop retaining when the budget they share runs out', () => {
+  const budget = { vobus: 3, spuBytes: 400 };
+  const nav = navPack({ startPtm: 0, endPtm: 45000, vobId: 1, cellId: 1 });
+  // no highlightsOnly: every unit is kept
+  const first = new VobScanner(budget);
+  first.push(nav);
+  first.push(pesPack(0xbd, spuUnit(), 0x20)); // fits
+  first.push(pesPack(0xbd, spuUnit(), 0x20)); // does not
+  assert.equal(first.spus.get(0x20)!.length, 1);
+  assert.equal(first.full, false);
+  const second = new VobScanner(budget);
+  for (let i = 0; i < 4; i++) second.push(nav);
+  assert.deepEqual([second.vobus.length, second.full], [2, true]);
+});
+
+test('a full scan stops reading', async () => {
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull: c => c.enqueue(navPack({ startPtm: 0, endPtm: 45000, vobId: 1, cellId: 1 })),
+    cancel: () => {
+      cancelled = true;
+    },
+  });
+  const scan = new MenuScan({ vobus: 2, spuBytes: 0 });
+  await scan.run(stream, Infinity);
+  assert.deepEqual([scan.scanner.vobus.length, scan.complete, cancelled], [2, false, true]);
+});
+
+test('a unit is retained at its declared size, not with the rest of its pack', () => {
+  const scanner = new VobScanner();
+  scanner.push(pesPack(0xbd, [0, 2, ...Array<number>(1000).fill(0)], 0x20));
+  assert.equal(scanner.spus.get(0x20)![0].data.buffer.byteLength, 2);
+});
+
+test('a subtitle file has a limited number of units', () => {
+  const file = new Uint8Array(8 + 200001 * 7);
+  file.set([...SUBTITLE_MAGIC].map(c => c.charCodeAt(0)));
+  assert.throws(() => parseSubtitles(file), /Too many units/);
+});
+
+test('a menu scan keeps only the subpictures a highlight can be drawn from', () => {
+  const button = { x1: 0, x2: 9, y1: 0, y2: 9, up: 1, down: 1, left: 1, right: 1, cmd: [0, 0, 0, 0, 0, 0, 0, 0] };
+  const nav = (cellId: number, buttons: ButtonSpec[] = []) =>
+    navPack({ startPtm: 0, endPtm: 45000, vobId: 1, cellId, buttons });
+  const unit = () => pesPack(0xbd, spuUnit(), 0x20);
+  // room for a few units, many times fewer than the subtitles before the menu
+  const budget = { vobus: 1000, spuBytes: 1000 };
+  const scan = new MenuScan(budget);
+  for (let cell = 1; cell <= 20; cell++) {
+    scan.push(nav(cell));
+    for (let i = 0; i < 5; i++) scan.push(unit());
+  }
+  // the buttons come on after the picture they are lit on
+  scan.push(nav(21));
+  scan.push(unit());
+  scan.push(unit());
+  scan.push(nav(21, [button]));
+  assert.equal(scan.stateAt('1:21', 100)!.spu!.width, 4);
+  assert.deepEqual(
+    scan.scanner.spus.get(0x20)!.map(u => u.vobu),
+    [20],
+  );
+  // and in a cell with buttons every picture stays
+  scan.push(unit());
+  assert.equal(scan.scanner.spus.get(0x20)!.length, 2);
+});
+
+test('a scan that is not for highlights alone keeps every subpicture', () => {
+  const scanner = new VobScanner();
+  scanner.push(navPack({ startPtm: 0, endPtm: 45000, vobId: 1, cellId: 1 }));
+  scanner.push(pesPack(0xbd, spuUnit(), 0x20));
+  scanner.push(pesPack(0xbd, spuUnit(), 0x20));
+  scanner.push(navPack({ startPtm: 45000, endPtm: 90000, vobId: 1, cellId: 2 }));
+  assert.equal(scanner.spus.get(0x20)!.length, 2);
+});
+
+const BUTTON = { x1: 0, x2: 9, y1: 0, y2: 9, up: 1, down: 1, left: 1, right: 1, cmd: [1, 2, 3, 4, 5, 6, 7, 8] };
+
+test('button tables are parsed when asked for, and only the last few are kept', () => {
+  const scanner = new VobScanner();
+  const packs = Array.from({ length: 20 }, () =>
+    navPack({ startPtm: 0, endPtm: 45000, vobId: 1, cellId: 1, buttons: [BUTTON] }),
+  );
+  for (const pack of packs) scanner.push(pack);
+  for (const pack of packs) pack.fill(0); // the scanner has its own copy
+  const [first, ...others] = scanner.vobus.map(v => v.pci.hli);
+  const buttons = first.buttons;
+  assert.strictEqual(first.buttons, buttons);
+  assert.deepEqual([...buttons[0].cmd], BUTTON.cmd);
+  for (const hli of others) assert.equal(hli.buttons.length, 1);
+  assert.notStrictEqual(first.buttons, buttons);
+  assert.deepEqual(first.buttons, buttons);
+});
+
+test('a menu scan keeps only the last few decoded subpictures', () => {
+  const scan = new MenuScan();
+  for (let cell = 1; cell <= 6; cell++) {
+    scan.push(navPack({ startPtm: 0, endPtm: 45000, vobId: 1, cellId: cell, buttons: [BUTTON] }));
+    scan.push(pesPack(0xbd, spuUnit(), 0x20));
+  }
+  const spu = (cell: number) => scan.stateAt(`1:${cell}`, 100)!.spu;
+  const first = spu(1);
+  assert.strictEqual(spu(1), first);
+  for (let cell = 2; cell <= 6; cell++) spu(cell);
+  assert.notStrictEqual(spu(1), first);
+  assert.deepEqual(spu(1), first);
+});
+
+// The first and second half of a unit that takes two packs.
+function splitUnit() {
+  const unit = spuUnit();
+  return [pesPack(0xbd, unit.slice(0, 10), 0x20), pesPack(0xbd, unit.slice(10), 0x20)];
+}
+
+test('a unit split over packs is put together', () => {
+  const scanner = new VobScanner();
+  for (const pack of splitUnit()) scanner.push(pack);
+  assert.deepEqual([...scanner.spus.get(0x20)![0].data], spuUnit());
+});
+
+test('a finished scan drops the units and sectors it has only part of', async () => {
+  const [head, tail] = splitUnit();
+  const scan = new MenuScan();
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(head);
+      c.enqueue(tail.slice(0, 100));
+      c.close();
+    },
+  });
+  await scan.run(stream, Infinity);
+  scan.push(tail);
+  assert.equal(scan.scanner.sectors, 2);
+  // the second half finds nothing to complete
+  assert.ok(!scan.scanner.spus.get(0x20)?.some(u => u.data.length === spuUnit().length));
+});
+
+test('every unit costs its holder more than its bytes', () => {
+  const budget = { vobus: Infinity, spuBytes: 1024 };
+  const scanner = new VobScanner(budget);
+  for (let i = 0; i < 20; i++) scanner.push(pesPack(0xbd, [0, 2], 0x20));
+  assert.equal(scanner.spus.get(0x20)!.length, 3);
 });

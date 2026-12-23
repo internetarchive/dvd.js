@@ -13,6 +13,7 @@ import type { DiscSource, Extras, Mp4 } from './archive.ts';
 import { Domain, type CellStep } from './vm.ts';
 import {
   audioStreamId,
+  ifoBudget,
   parseVMG,
   parseVTS,
   type AudioFormat,
@@ -26,10 +27,10 @@ import {
 } from './ifo.ts';
 import {
   VobScanner,
-  decodeSpu,
+  spuDecoder,
   type HighlightInfo,
+  type ScanBudget,
   type Spu,
-  type SpuUnit,
   type SubtitleUnit,
   type Vobu,
 } from './nav.ts';
@@ -69,7 +70,7 @@ export interface VobSet {
   cells: Map<string, TimeSpan>;
   files: DiscFile[];
   scan: MenuScan | null;
-  navRequested?: boolean;
+  scanning?: Promise<void>; // set once the scan has been asked for
 }
 
 export interface Segment {
@@ -145,6 +146,16 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const cellKey = ({ vobId, cellId }: CellPosition) => `${vobId}:${cellId}`;
 const MIN_SEGMENT = 0.1;
 const GUESSED_VOBU = 0.5; // seconds, for cells no PGC gives a time for
+// What the scans of one disc retain between them, at most. A disc's menus and
+// button files come to a few thousand VOBUs, and the subpictures of their cells
+// with buttons to a few MB.
+const MAX_SCAN_VOBUS = 100000; // over 11 hours of video at 0.4 s each
+const MAX_SCAN_SPU_BYTES = 64 * 1024 * 1024;
+
+// What a disc's IFOs may come to together: a few MB in practice, and under
+// 20 MB with a VOBU address map entry for every sector of a dual-layer disc.
+const MAX_DISC_IFO_BYTES = 64 * 1024 * 1024;
+const IFO_READS = 4; // at a time
 
 // NAV packs and subpictures of a menu VOB, filled in as the VOB streams in.
 export class MenuScan {
@@ -153,15 +164,14 @@ export class MenuScan {
   cells: Map<string, VobuRange>;
   complete: boolean;
   error: unknown;
-  private decoded: WeakMap<SpuUnit, Spu>;
+  private decode = spuDecoder('subpicture');
 
-  constructor() {
-    this.scanner = new VobScanner();
+  constructor(budget?: ScanBudget) {
+    this.scanner = new VobScanner(budget, { highlightsOnly: true });
     this.timed = 0; // VOBUs that have been given a time
     this.cells = new Map(); // "vobId:cellId" -> { first, last } VOBU indexes of the cell
     this.complete = false;
     this.error = null;
-    this.decoded = new WeakMap();
   }
 
   async run(stream: ReadableStream<Uint8Array>, maxBytes: number, signal?: AbortSignal) {
@@ -180,6 +190,10 @@ export class MenuScan {
           return;
         }
         this.push(value);
+        if (this.scanner.full) {
+          await reader.cancel();
+          return;
+        }
         bytes += value.length;
         if (bytes >= maxBytes) {
           await reader.cancel();
@@ -187,6 +201,7 @@ export class MenuScan {
         }
       }
     } finally {
+      this.scanner.end();
       signal?.removeEventListener('abort', cancel);
     }
   }
@@ -250,9 +265,9 @@ export class MenuScan {
     const at = lo;
     let i = at;
     // "use the previous VOBU's highlight information"
-    while (i > range.first && vobus[i].pci.hli.status >= 2 && !vobus[i].pci.hli.buttons.length) i--;
+    while (i > range.first && vobus[i].pci.hli.status >= 2 && !vobus[i].pci.hli.btnNs) i--;
     const hli = vobus[i].pci.hli;
-    if (!hli.status || !hli.buttons.length) return null;
+    if (!hli.status || !hli.btnNs) return null;
     return { hli, spu: this.spuAt(range, at, stream) };
   }
 
@@ -270,22 +285,34 @@ export class MenuScan {
     }
     const found = units[lo - 1];
     if (!found || found.vobu < range.first) return null;
-    if (!this.decoded.has(found)) this.decoded.set(found, decodeSpu(found.data));
-    const spu = this.decoded.get(found)!;
-    return spu.pixels ? spu : null;
+    const spu = this.decode(found.data);
+    return spu?.pixels ? spu : null;
   }
 }
 
 // Where each cell of a VOB set starts on the set's timeline, from the IFOs:
 // the cell address table gives the order, the PGCs give the durations.
-function layoutCells(cellTable: CellAddress[], vobuSectors: number[], pgcs: PGC[]) {
+function layoutCells(cellTable: CellAddress[], vobuSectors: Uint32Array, pgcs: PGC[]) {
   const durations = new Map<string, number>();
-  for (const pgc of pgcs) {
+  // search pointers may share a PGC
+  for (const pgc of new Set(pgcs)) {
     pgc.cells.forEach((cell, i) => {
       const pos = pgc.cellPositions[i];
       if (pos && cell.playbackTime > 0) durations.set(cellKey(pos), cell.playbackTime);
     });
   }
+  const sorted = vobuSectors.slice().sort();
+  // How many VOBUs start before `sector`.
+  const before = (sector: number) => {
+    let lo = 0;
+    let hi = sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (sorted[mid] < sector) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
   const cells = new Map<string, TimeSpan>();
   let time = 0;
   for (const entry of [...cellTable].sort((a, b) => a.startSector - b.startSector)) {
@@ -293,7 +320,7 @@ function layoutCells(cellTable: CellAddress[], vobuSectors: number[], pgcs: PGC[
     if (cells.has(key)) continue;
     let duration = durations.get(key);
     if (duration === undefined) {
-      const vobus = vobuSectors.filter(s => s >= entry.startSector && s <= entry.lastSector).length;
+      const vobus = Math.max(0, before(entry.lastSector + 1) - before(entry.startSector));
       duration = vobus * GUESSED_VOBU;
     }
     cells.set(key, { start: time, end: time + duration });
@@ -341,6 +368,7 @@ export class Disc {
   sets: Map<string, VobSet>;
   declare maxScanBytes: number;
   private controller = new AbortController();
+  private budget: ScanBudget = { vobus: MAX_SCAN_VOBUS, spuBytes: MAX_SCAN_SPU_BYTES };
 
   // Aborting `signal` stops the loading, and afterwards does what destroy() does.
   static async open(
@@ -361,18 +389,26 @@ export class Disc {
 
   private static async read(source: DiscSource, maxMenuBytes: number, controller: AbortController) {
     const { signal } = controller;
+    let ifoBytes = 0;
     const read = async (name: string) => {
       const data = await source.readFile(name, signal);
       signal.throwIfAborted();
+      if ((ifoBytes += data.length) > MAX_DISC_IFO_BYTES)
+        throw new Error(`The disc's IFO files are larger than ${MAX_DISC_IFO_BYTES} bytes together`);
       return data;
     };
-    const vmg = parseVMG(await read('VIDEO_TS.IFO'));
+    const budget = ifoBudget(); // one for all the IFOs
+    const vmg = parseVMG(await read('VIDEO_TS.IFO'), budget);
     const numbers = Array.from({ length: vmg.nrTitleSets }, (_, i) => i + 1);
-    const ifos = await Promise.all(numbers.map(n => read(`VTS_${pad(n)}_0.IFO`)));
     const vts: Record<number, VTS> = {};
-    numbers.forEach((n, i) => {
-      vts[n] = parseVTS(ifos[i]);
-    });
+    // Each IFO is parsed as it arrives, so only those being read are held.
+    const waiting = [...numbers];
+    const readTitleSets = async () => {
+      for (let n = waiting.shift(); n !== undefined; n = waiting.shift()) {
+        vts[n] = parseVTS(await read(`VTS_${pad(n)}_0.IFO`), budget);
+      }
+    };
+    await Promise.all(Array.from({ length: IFO_READS }, readTitleSets));
     const disc = new Disc(source, vmg, vts);
     disc.controller = controller;
 
@@ -455,7 +491,7 @@ export class Disc {
       key: `${domain}:${vtsN}`,
       menuVob,
       video,
-      cells: layoutCells(cellTable, Array.from(vobuSectors), pgcs),
+      cells: layoutCells(cellTable, vobuSectors, pgcs),
       files: [],
       scan: null,
     };
@@ -484,40 +520,52 @@ export class Disc {
     return this.source.openNav ? this.source.openNav(base, this.signal).catch(() => null) : Promise.resolve(null);
   }
 
-  // Start reading the menu VOBs. Nothing waits for this: the menus play as
-  // soon as their mp4 does, and the buttons appear once the scan reaches them.
+  // Start reading the menu VOBs, one at a time. Nothing waits for this: the
+  // menus play as soon as their mp4 does, and the buttons appear once the scan
+  // reaches them. A menu that comes on screen first is read right away (see
+  // scanSet).
   scanMenus(maxBytes: number) {
     this.maxScanBytes = maxBytes;
-    for (const set of this.sets.values()) {
-      if (!set.menuVob) continue;
-      set.scan = new MenuScan();
-      // A menu VOB can be hundreds of megabytes; its buttons are a few of them.
-      this.openNav(set.menuVob.replace(/\.VOB$/, ''))
-        .then(stream => {
-          if (stream) return stream;
-          this.signal.throwIfAborted();
-          return this.source.openStream(set.menuVob!, this.signal);
-        })
-        .then(stream => set.scan!.run(stream, maxBytes, this.signal))
-        .catch(err => {
-          set.scan!.error = err;
-        });
+    const inTurn = async () => {
+      for (const set of this.sets.values()) {
+        if (this.signal.aborted) return;
+        if (set.menuVob) await this.scanMenu(set);
+      }
+    };
+    void inTurn();
+  }
+
+  private scanMenu(set: VobSet) {
+    // A menu VOB can be hundreds of megabytes; its buttons are a few of them.
+    return (set.scanning ??= this.scan(set, async () => {
+      const stream = await this.openNav(set.menuVob!.replace(/\.VOB$/, ''));
+      if (stream) return stream;
+      this.signal.throwIfAborted();
+      return this.source.openStream(set.menuVob!, this.signal);
+    }));
+  }
+
+  // Never rejects: a failure is kept on the scan.
+  private async scan(set: VobSet, open: () => Promise<ReadableStream<Uint8Array> | null>) {
+    const scan = new MenuScan(this.budget);
+    if (set.menuVob) set.scan = scan;
+    try {
+      const stream = await open();
+      if (!stream) return;
+      set.scan = scan;
+      await scan.run(stream, this.maxScanBytes, this.signal);
+    } catch (err) {
+      scan.error = err;
     }
   }
 
-  // Start reading a title set's buttons, the first time one of its titles
-  // plays. Title VOBs are too big to read, so buttons over a title's video
-  // only work when the set has a nav file.
-  scanTitle(set: VobSet) {
-    if (this.signal.aborted || set.menuVob || set.navRequested || !set.files.length) return;
-    set.navRequested = true;
-    this.openNav(set.files[0].base).then(stream => {
-      if (!stream) return;
-      set.scan = new MenuScan();
-      set.scan.run(stream, this.maxScanBytes, this.signal).catch(err => {
-        set.scan!.error = err;
-      });
-    });
+  // Start reading a set's buttons now, when one of its cells plays. Title VOBs
+  // are too big to read, so buttons over a title's video only work when the set
+  // has a nav file.
+  scanSet(set: VobSet) {
+    if (this.signal.aborted) return;
+    if (set.menuVob) void this.scanMenu(set);
+    else if (set.files.length) set.scanning ??= this.scan(set, () => this.openNav(set.files[0].base));
   }
 
   setFor(step: CellStep) {

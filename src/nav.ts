@@ -72,9 +72,8 @@ export interface SpuUnit {
 
 interface PartialSpu {
   pts: number | null;
-  chunks: Uint8Array[];
-  have: number;
-  size: number;
+  data: Uint8Array; // as long as the unit says it is
+  have: number; // payload bytes seen
   vobu: number;
 }
 
@@ -126,10 +125,28 @@ export function isSubpicturePack(u8: Uint8Array, off = 0) {
   return stream >= 0x20 && stream <= 0x3f;
 }
 
-function parseButtons(dv: DataView, off: number, count: number) {
+// `make`'s values for the last `size` keys asked for.
+function recent<K, V>(size: number, make: (key: K) => V) {
+  const kept = new Map<K, V>(); // least recently asked for first
+  return (key: K) => {
+    let value = kept.get(key);
+    if (value !== undefined) kept.delete(key);
+    else {
+      value = make(key);
+      if (kept.size >= size) kept.delete(kept.keys().next().value!);
+    }
+    kept.set(key, value);
+    return value;
+  };
+}
+
+const BUTTON_BYTES = 18;
+const BUTTON_TABLES_KEPT = 8;
+
+function parseButtons(table: Uint8Array) {
+  const dv = new DataView(table.buffer, table.byteOffset, table.byteLength);
   const buttons: Button[] = [];
-  for (let i = 0; i < count; i++) {
-    const b = off + i * 18;
+  for (let b = 0; b + BUTTON_BYTES <= table.length; b += BUTTON_BYTES) {
     const x = dv.getUint32(b) >>> 8; // 24 bits: coln(2) x1(10) zero(2) x2(10)
     const y = dv.getUint32(b + 3) >>> 8; // 24 bits: auto(2) y1(10) zero(2) y2(10)
     buttons.push({
@@ -143,10 +160,38 @@ function parseButtons(dv: DataView, off: number, count: number) {
       down: dv.getUint8(b + 7) & 0x3f,
       left: dv.getUint8(b + 8) & 0x3f,
       right: dv.getUint8(b + 9) & 0x3f,
-      cmd: new Uint8Array(dv.buffer.slice(dv.byteOffset + b + 10, dv.byteOffset + b + 18)),
+      cmd: table.slice(b + 10, b + BUTTON_BYTES),
     });
   }
   return buttons;
+}
+
+const buttonsOf = recent(BUTTON_TABLES_KEPT, parseButtons);
+
+// A scan holds the highlight information of many VOBUs, so each keeps its
+// button table as the disc's bytes: `buttons` parses it when asked.
+class Highlight implements HighlightInfo {
+  declare status: number;
+  declare startPtm: number;
+  declare endPtm: number;
+  declare selEndPtm: number;
+  declare groups: number;
+  declare btnOffset: number;
+  declare btnNs: number;
+  declare numberedBtnNs: number;
+  declare forcedSelect: number;
+  declare forcedAction: number;
+  declare colors: ButtonColors[];
+  private table: Uint8Array;
+
+  constructor(fields: Omit<HighlightInfo, 'buttons'>, table: Uint8Array) {
+    Object.assign(this, fields);
+    this.table = table;
+  }
+
+  get buttons() {
+    return buttonsOf(this.table);
+  }
 }
 
 // Parse one 2048-byte NAV pack. Returns null if `off` isn't a NAV pack.
@@ -174,20 +219,23 @@ export function parseNavPack(u8: Uint8Array, off = 0): NavPack | null {
       startPtm: dv.getUint32(PCI + 12),
       endPtm: dv.getUint32(PCI + 16),
       seqEndPtm: dv.getUint32(PCI + 20),
-      hli: {
-        status: dv.getUint16(hl) & 3,
-        startPtm: dv.getUint32(hl + 2),
-        endPtm: dv.getUint32(hl + 6),
-        selEndPtm: dv.getUint32(hl + 10),
-        groups,
-        btnOffset: dv.getUint8(hl + 16),
-        btnNs,
-        numberedBtnNs: dv.getUint8(hl + 18),
-        forcedSelect: dv.getUint8(hl + 20) & 0x3f,
-        forcedAction: dv.getUint8(hl + 21) & 0x3f,
-        colors,
-        buttons: parseButtons(dv, hl + 46, Math.min(btnNs, 36)),
-      },
+      hli: new Highlight(
+        {
+          status: dv.getUint16(hl) & 3,
+          startPtm: dv.getUint32(hl + 2),
+          endPtm: dv.getUint32(hl + 6),
+          selEndPtm: dv.getUint32(hl + 10),
+          groups,
+          btnOffset: dv.getUint8(hl + 16),
+          btnNs,
+          numberedBtnNs: dv.getUint8(hl + 18),
+          forcedSelect: dv.getUint8(hl + 20) & 0x3f,
+          forcedAction: dv.getUint8(hl + 21) & 0x3f,
+          colors,
+        },
+        // a copy, which doesn't hold on to `u8`
+        new Uint8Array(u8.subarray(off + hl + 46, off + hl + 46 + Math.min(btnNs, 36) * BUTTON_BYTES)),
+      ),
     },
     dsi: {
       lbn: dv.getUint32(DSI + 4),
@@ -206,25 +254,48 @@ function parsePts(u8: Uint8Array, off: number) {
   );
 }
 
+// What scanners may still retain between them.
+export interface ScanBudget {
+  vobus: number;
+  spuBytes: number;
+}
+
+// Counted per unit on top of its bytes: about what the objects holding it take.
+const SPU_OVERHEAD = 256;
+
 // Incremental VOB scanner: push() bytes as they arrive (any chunk size). It
 // keeps only what the player needs: the VOBUs (NAV packs) in file order and
-// the reassembled subpicture units of each SPU stream.
+// the reassembled subpicture units of each SPU stream. With `highlightsOnly`,
+// it keeps the units a button highlight can be drawn from: in a cell that has
+// no buttons so far, that is each stream's latest.
 export class VobScanner {
   vobus: Vobu[];
   spus: Map<number, SpuUnit[]>;
   sectors: number;
+  full: boolean; // the budget has no room for another VOBU
+  private budget: ScanBudget;
   private partial: Map<number, PartialSpu>;
   private carry: Uint8Array | null;
+  private highlightsOnly: boolean;
+  private cellStart = 0; // index of the first VOBU of the cell being read
+  private cellHasButtons = false;
 
-  constructor() {
+  constructor(
+    budget: ScanBudget = { vobus: Infinity, spuBytes: Infinity },
+    { highlightsOnly = false }: { highlightsOnly?: boolean } = {},
+  ) {
+    this.budget = budget;
+    this.highlightsOnly = highlightsOnly;
+    this.full = false;
     this.vobus = [];
     this.spus = new Map(); // stream -> [{ pts, data, vobu }]
     this.sectors = 0; // sectors consumed so far
-    this.partial = new Map(); // stream -> { pts, chunks, have, size, vobu }
+    this.partial = new Map(); // stream -> { pts, data, have, vobu }
     this.carry = null; // bytes of an incomplete sector
   }
 
   push(chunk: Uint8Array) {
+    if (this.full) return;
     let u8 = chunk;
     if (this.carry) {
       u8 = new Uint8Array(this.carry.length + chunk.length);
@@ -233,8 +304,14 @@ export class VobScanner {
       this.carry = null;
     }
     let off = 0;
-    for (; off + SECTOR <= u8.length; off += SECTOR) this.pack(u8, off);
+    for (; off + SECTOR <= u8.length && !this.full; off += SECTOR) this.pack(u8, off);
     if (off < u8.length) this.carry = u8.slice(off);
+  }
+
+  // No more bytes are coming: drop what was waiting for them.
+  end() {
+    this.partial.clear();
+    this.carry = null;
   }
 
   private pack(u8: Uint8Array, off: number) {
@@ -242,6 +319,12 @@ export class VobScanner {
     if (!isStartCode(u8, off, 0xba)) return;
     const nav = parseNavPack(u8, off);
     if (nav) {
+      if (this.budget.vobus <= 0) {
+        this.full = true;
+        return;
+      }
+      this.budget.vobus--;
+      this.enterCell(nav);
       this.vobus.push({
         sector,
         hasVideo: false,
@@ -267,37 +350,57 @@ export class VobScanner {
     p += 9 + u8[p + 8];
     const stream = u8[p++];
     if (vobu && stream >= 0x80 && stream <= 0xa7) heard(stream); // AC-3, DTS, LPCM
-    if (stream < 0x20 || stream > 0x3f) return;
+    if (stream < 0x20 || stream > 0x3f || end <= p) return;
     let cur = this.partial.get(stream);
     if (!cur) {
       if (end - p < 2) return;
       cur = {
         pts,
-        chunks: [],
+        data: new Uint8Array((u8[p] << 8) | u8[p + 1]),
         have: 0,
-        size: (u8[p] << 8) | u8[p + 1],
         vobu: this.vobus.length - 1,
       };
       this.partial.set(stream, cur);
     }
-    cur.chunks.push(u8.slice(p, end));
+    cur.data.set(u8.subarray(p, Math.min(end, p + cur.data.length - cur.have)), cur.have);
     cur.have += end - p;
-    if (cur.have < cur.size) return;
-    const data = new Uint8Array(cur.have);
-    let o = 0;
-    for (const c of cur.chunks) {
-      data.set(c, o);
-      o += c.length;
-    }
-    if (!this.spus.has(stream)) this.spus.set(stream, []);
-    this.spus.get(stream)!.push({ pts: cur.pts, data: data.subarray(0, cur.size), vobu: cur.vobu });
+    if (cur.have < cur.data.length) return;
     this.partial.delete(stream);
+    if (this.highlightsOnly && !this.cellHasButtons) this.release(stream, this.cellStart);
+    const cost = cur.data.length + SPU_OVERHEAD;
+    if (cost > this.budget.spuBytes) return;
+    this.budget.spuBytes -= cost;
+    if (!this.spus.has(stream)) this.spus.set(stream, []);
+    this.spus.get(stream)!.push({ pts: cur.pts, data: cur.data, vobu: cur.vobu });
+  }
+
+  // Follows which cell the VOBUs are in. A cell left without buttons has no
+  // highlights, so its subpictures can go.
+  private enterCell({ pci, dsi }: NavPack) {
+    const prev = this.vobus[this.vobus.length - 1];
+    if (!prev || prev.dsi.vobId !== dsi.vobId || prev.dsi.cellId !== dsi.cellId) {
+      if (this.highlightsOnly && !this.cellHasButtons) {
+        for (const stream of this.spus.keys()) this.release(stream, this.cellStart);
+      }
+      this.cellStart = this.vobus.length;
+      this.cellHasButtons = false;
+    }
+    if (pci.hli.status && pci.hli.btnNs) this.cellHasButtons = true;
+  }
+
+  // Drop a stream's units from VOBU `from` on, and give back their budget.
+  private release(stream: number, from: number) {
+    const units = this.spus.get(stream);
+    while (units?.length && units[units.length - 1].vobu >= from) {
+      this.budget.spuBytes += units.pop()!.data.length + SPU_OVERHEAD;
+    }
   }
 }
 
 export function scanVob(u8: Uint8Array) {
   const scanner = new VobScanner();
   scanner.push(u8);
+  scanner.end();
   return scanner;
 }
 
@@ -416,16 +519,35 @@ export function decodeSpu(data: Uint8Array): Spu {
   return spu;
 }
 
+const SPUS_KEPT = 4; // a decoded one is up to 415 KB
+
+// decodeSpu for a caller that asks again every frame: the last few results are
+// kept. null: the unit can't be decoded.
+export function spuDecoder(what: string) {
+  return recent(SPUS_KEPT, (data: Uint8Array) => {
+    try {
+      return decodeSpu(data);
+    } catch (err) {
+      console.warn(`dvd.js: bad ${what}:`, err);
+      return null;
+    }
+  });
+}
+
 // Subtitle sidecar made by tools/make-derivatives.mjs: the subpicture units
 // of one title VOB, timed against its mp4. "DVDJSSP1", then for each unit:
 // stream id (u8), start in ms (u32), length (u16), the unit.
 export const SUBTITLE_MAGIC = 'DVDJSSP1';
 
+const MAX_SUBTITLE_UNITS = 200000; // far more than one VOB's streams hold
+
 export function parseSubtitles(u8: Uint8Array) {
   if (String.fromCharCode(...u8.subarray(0, 8)) !== SUBTITLE_MAGIC) throw new Error('Not a dvd.js subtitle file');
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   const streams = new Map<number, SubtitleUnit[]>(); // stream id -> [{ time, data }], by time
+  let units = 0;
   for (let p = 8; p + 7 <= u8.length;) {
+    if (++units > MAX_SUBTITLE_UNITS) throw new Error('Too many units in a dvd.js subtitle file');
     const stream = dv.getUint8(p);
     const time = dv.getUint32(p + 1) / 1000;
     const length = dv.getUint16(p + 5);
